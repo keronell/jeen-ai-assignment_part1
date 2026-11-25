@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -9,6 +10,10 @@ from retrieval.clean import clean_paragraph, ends_paragraph, rebuild_pdf_paragra
 from retrieval.errors import InputFileError, NoTextError
 
 SUPPORTED_EXTENSIONS = {".pdf", ".docx"}
+
+# pypdf logs parser warnings ("EOF marker not found") straight to stderr; the
+# CLI reports a single clear error instead.
+logging.getLogger("pypdf").setLevel(logging.ERROR)
 
 
 @dataclass(frozen=True)

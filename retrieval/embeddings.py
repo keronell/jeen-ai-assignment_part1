@@ -81,12 +81,14 @@ def _is_transient_network_error(exc: BaseException) -> bool:
 
 def _describe_api_error(exc) -> str:
     code = getattr(exc, "code", None)
-    if code in (401, 403):
+    message = (getattr(exc, "message", "") or "").strip().rstrip(".")
+    # The Gemini API answers an invalid key with HTTP 400 ("API key not valid").
+    if code in (401, 403) or (code == 400 and "api key" in message.lower()):
         return "Gemini rejected the API key (check GEMINI_API_KEY in .env)."
     if code == 429:
         return "Gemini rate limit or quota exceeded; retries exhausted. Try again later."
     if code == 400:
-        return f"Gemini rejected the embedding request: {getattr(exc, 'message', '') or 'bad request'}."
+        return f"Gemini rejected the embedding request: {message or 'bad request'}."
     if code == 404:
         return f"Embedding model '{EMBEDDING_MODEL}' was not found for this API key."
     return f"Gemini API error (HTTP {code}); retries exhausted."

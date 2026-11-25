@@ -1,0 +1,67 @@
+# Error handling: live runs (Python 3.15.2, Docker Compose pgvector, real Gemini API)
+# Input files were generated in a temporary folder (shown as <tmp>).
+
+$ python index_documents.py --file missing.pdf --strategy paragraph
+Error: File not found: missing.pdf
+[exit code 4]
+
+$ python index_documents.py --file notes.txt --strategy paragraph
+Error: Unsupported file type '.txt'. Supported types: .pdf, .docx
+[exit code 4]
+
+$ python index_documents.py --file corrupt.pdf --strategy paragraph
+Error: Could not read corrupt.pdf: the PDF appears to be corrupt.
+[exit code 4]
+
+$ python index_documents.py --file scanned.pdf --strategy paragraph
+Error: No extractable text found in scanned.pdf. It may be a scanned or image-only document.
+[exit code 5]
+
+$ python index_documents.py --file empty.docx --strategy paragraph
+Error: No extractable text found in empty.docx.
+[exit code 5]
+
+$ GEMINI_API_KEY=invalid-key python search.py --query 'login issue'
+Error: Gemini rejected the API key (check GEMINI_API_KEY in .env).
+[exit code 6]
+
+$ python search.py --query 'login issue' --filename does-not-exist.pdf
+No indexed chunks match the given filters. Check --strategy / --filename.
+[exit code 0]
+
+$ python search.py --query '   '
+usage: search.py [-h] --query QUERY [--top-k TOP_K] [--min-score MIN_SCORE] [--strategy {fixed,sentence,paragraph}]
+                 [--filename FILENAME]
+search.py: error: --query must not be blank
+[exit code 2]
+
+$ python search.py --query 'login issue' --top-k 0
+usage: search.py [-h] --query QUERY [--top-k TOP_K] [--min-score MIN_SCORE] [--strategy {fixed,sentence,paragraph}]
+                 [--filename FILENAME]
+search.py: error: argument --top-k: must be a positive integer
+[exit code 2]
+
+$ docker compose stop db
+
+$ python index_documents.py --file docs/support-guide.pdf --strategy sentence
+Error: Timed out connecting to PostgreSQL. Is the database running (docker compose up -d)?
+[exit code 7]
+
+$ python search.py --query 'login issue'
+Error: Timed out connecting to PostgreSQL. Is the database running (docker compose up -d)?
+[exit code 7]
+
+$ docker compose up -d --wait
+
+$ python search.py --query 'login issue' --top-k 1
+Top 1 result(s) for "login issue":
+
+#1  similarity 0.6285  |  support-guide.pdf, page 1  |  strategy=paragraph  chunk=0  id=1
+    Acme Cloud Customer Support Guide Password Recovery If you cannot sign in because you no longer
+    remember your password, open the sign-in page and select the Forgot password link below the
+    login form. Enter the email address registered to your account and we will send a reset link
+    that stays valid for thirty minutes. Follow the link, choose a new password of at least twelve
+    characters, and sign in again. If the reset email does not arrive within five minutes, check
+    your spam folder before contacting support.
+[exit code 0]
+
