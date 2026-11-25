@@ -131,7 +131,7 @@ python search.py --query TEXT [--top-k N] [--min-score S] [--strategy NAME] [--f
 |---|---|
 | `--query` | Natural-language query (must not be blank) |
 | `--top-k` | Number of passages to return, a positive integer. Default `3`. |
-| `--min-score` | Optional. Only return passages with cosine similarity ≥ `S`. Without it, the nearest passages are always returned. |
+| `--min-score` | Optional. Only return passages with cosine similarity ≥ `S`, a number from `-1` to `1`. Without it, the nearest passages are always returned. |
 | `--strategy` | Optional. Only search chunks made with this strategy. |
 | `--filename` | Optional. Only search chunks from this file name, e.g. `billing-faq.docx`. |
 
@@ -361,7 +361,7 @@ roots share a database, `/project-a/docs/guide.pdf` and `/project-b/docs/guide.p
 |---|---|---|
 | `0` | Success | Indexed; already indexed; search results; no results |
 | `1` | Unexpected error | Any other failure: one line naming the error type, with secrets removed. No traceback. |
-| `2` | Invalid arguments | Unknown strategy, blank query, `--top-k 0` |
+| `2` | Invalid arguments | Unknown strategy, blank query, `--top-k 0`, `--min-score` outside -1…1 |
 | `3` | Configuration error | `GEMINI_API_KEY` or `POSTGRES_URL` missing |
 | `4` | Input file error | File not found, unsupported type, corrupt or password-protected file |
 | `5` | No extractable text | Scanned or image-only PDF, empty DOCX |

@@ -7,6 +7,7 @@ Example:
 from __future__ import annotations
 
 import argparse
+import math
 import sys
 import textwrap
 
@@ -17,6 +18,7 @@ from retrieval.embeddings import Embedder
 
 
 def positive_int(value: str) -> int:
+    """argparse type for --top-k: an integer of at least 1."""
     try:
         number = int(value)
     except ValueError:
@@ -26,12 +28,23 @@ def positive_int(value: str) -> int:
     return number
 
 
+def similarity_score(value: str) -> float:
+    """argparse type for --min-score: a finite cosine similarity in [-1, 1]."""
+    try:
+        number = float(value)
+    except ValueError:
+        raise argparse.ArgumentTypeError("must be a number between -1 and 1") from None
+    if not math.isfinite(number) or not -1.0 <= number <= 1.0:
+        raise argparse.ArgumentTypeError("must be a number between -1 and 1")
+    return number
+
+
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(description="Search indexed documents by meaning.")
     parser.add_argument("--query", required=True, help="Natural-language search query")
     parser.add_argument("--top-k", type=positive_int, default=3, help="Number of results (default 3)")
     parser.add_argument(
-        "--min-score", type=float, default=None,
+        "--min-score", type=similarity_score, default=None,
         help="Only return passages with cosine similarity >= this value (optional)",
     )
     parser.add_argument("--strategy", choices=STRATEGY_NAMES, help="Only search this strategy")

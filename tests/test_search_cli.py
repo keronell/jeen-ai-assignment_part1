@@ -15,7 +15,10 @@ def run_search(*args) -> int:
 
 @pytest.mark.parametrize("argv", [["--query", "   "], ["--query", "x", "--top-k", "0"],
                                   ["--query", "x", "--top-k", "-3"], ["--query", "x", "--top-k", "two"],
-                                  ["--query", "x", "--strategy", "words"]])
+                                  ["--query", "x", "--strategy", "words"],
+                                  ["--query", "x", "--min-score", "nan"], ["--query", "x", "--min-score", "inf"],
+                                  ["--query", "x", "--min-score", "1.5"], ["--query", "x", "--min-score", "-2"],
+                                  ["--query", "x", "--min-score", "high"]])
 def test_invalid_arguments_exit_2(argv, env):
     with pytest.raises(SystemExit) as exc:
         search.main(argv)
@@ -45,8 +48,8 @@ def test_filters_matching_nothing(indexed, capsys):
 
 
 def test_min_score_above_every_result(indexed, capsys):
-    assert run_search("login issue", "--min-score", "1.01") == 0
-    assert "No relevant passages found for this query (min score 1.01)" in capsys.readouterr().out
+    assert run_search("login issue", "--min-score", "0.99") == 0
+    assert "No relevant passages found for this query (min score 0.99)" in capsys.readouterr().out
 
 
 def test_results_are_ranked_and_limited(indexed, capsys):
@@ -85,3 +88,8 @@ def test_same_passage_from_several_strategies_is_shown_once(tmp_path, db, fake_e
     assert "Top 2 result(s)" in out
     assert "similarity 1.0000" in out and "strategy=paragraph  chunk=0" in out
     assert "strategy=fixed" not in out and "strategy=sentence" not in out
+
+
+@pytest.mark.parametrize("value", ["-1", "0", "0.6", "1"])
+def test_min_score_accepts_the_similarity_range(value):
+    assert search.parse_args(["--query", "x", "--min-score", value]).min_score == float(value)
