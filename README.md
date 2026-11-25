@@ -45,7 +45,7 @@ file never spends API quota.
 
 ## Requirements
 
-- **Python 3.10+** (tested on 3.15.2)
+- **Python 3.11+**. 3.11 is the minimum required by `google-genai`. The full test suite passes on 3.12, 3.13, 3.14, and 3.15.
 - **Docker** with Docker Compose, to run PostgreSQL with pgvector. Any other PostgreSQL server
   with the `vector` extension available also works; see [`POSTGRES_URL`](#environment-variables).
 - A **Gemini API key** from [Google AI Studio](https://aistudio.google.com/apikey)
