@@ -1,0 +1,111 @@
+"""Index a PDF or DOCX file into PostgreSQL/pgvector for semantic search.
+
+Example:
+    python index_documents.py --file ./docs/support-guide.pdf --strategy paragraph
+"""
+
+from __future__ import annotations
+
+import argparse
+import hashlib
+import sys
+from pathlib import Path
+
+from retrieval.chunking import STRATEGIES, chunk_blocks
+from retrieval.config import PROJECT_ROOT, load_settings
+from retrieval.db import ChunkRow, connect, source_state, write_document
+from retrieval.embeddings import Embedder
+from retrieval.errors import AppError
+from retrieval.extract import extract_blocks, validate_input_path
+
+
+def compute_source_id(path: Path, source_root: Path) -> str:
+    """Path relative to the source root with forward slashes; absolute path if outside it."""
+    resolved = path.resolve()
+    try:
+        return resolved.relative_to(source_root.resolve()).as_posix()
+    except ValueError:
+        return resolved.as_posix()
+
+
+def sha256_of(path: Path) -> str:
+    digest = hashlib.sha256()
+    with path.open("rb") as fh:
+        for block in iter(lambda: fh.read(1 << 20), b""):
+            digest.update(block)
+    return digest.hexdigest()
+
+
+def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
+    parser = argparse.ArgumentParser(description="Index a PDF or DOCX file for semantic search.")
+    parser.add_argument("--file", required=True, type=Path, help="Path to a .pdf or .docx file")
+    parser.add_argument(
+        "--strategy", required=True, choices=sorted(STRATEGIES), help="Chunking strategy"
+    )
+    parser.add_argument(
+        "--source-root",
+        type=Path,
+        default=PROJECT_ROOT,
+        help="Root used to derive the stable source ID (default: the repository root). "
+        "Use one source root per database.",
+    )
+    return parser.parse_args(argv)
+
+
+def run(args: argparse.Namespace) -> None:
+    path: Path = args.file
+    strategy: str = args.strategy
+
+    # 1. Validate, identify, extract, chunk: all local and cheap.
+    validate_input_path(path)
+    settings = load_settings(require_gemini=True)
+    source_id = compute_source_id(path, args.source_root)
+    content_hash = sha256_of(path)
+    blocks = extract_blocks(path)
+    chunks = chunk_blocks(blocks, strategy)
+
+    # 2. Connect and apply the version rule before any Gemini call.
+    with connect(settings.postgres_url) as conn:
+        current_hash, strategies = source_state(conn, source_id)
+        if current_hash == content_hash and strategy in strategies:
+            print(f"Already indexed: {path.name} ({source_id}) with strategy '{strategy}'. Nothing to do.")
+            return
+        replace_source = current_hash is not None and current_hash != content_hash
+        if current_hash is None and strategies:  # inconsistent mixed versions: start clean
+            replace_source = True
+
+        # 3. Embed.
+        print(f"Embedding {len(chunks)} chunk(s) from {path.name} using '{strategy}' strategy...")
+        vectors = Embedder(settings.gemini_api_key).embed_documents([c.text for c in chunks])
+
+        # 4. Write in one transaction.
+        rows = [
+            ChunkRow(chunk_text=c.text, embedding=v, chunk_index=i, page_number=c.page)
+            for i, (c, v) in enumerate(zip(chunks, vectors))
+        ]
+        deleted = write_document(
+            conn,
+            source_id=source_id,
+            filename=path.name,
+            strategy=strategy,
+            content_hash=content_hash,
+            rows=rows,
+            replace_source=replace_source,
+        )
+
+    note = f" Replaced {deleted} chunk(s) from the previous version." if replace_source else ""
+    print(f"Indexed {path.name} ({source_id}): {len(rows)} chunk(s) committed, strategy '{strategy}'.{note}")
+
+
+def main(argv: list[str] | None = None) -> int:
+    args = parse_args(argv)
+    try:
+        run(args)
+    except AppError as exc:
+        print(f"Error: {exc}", file=sys.stderr)
+        return exc.exit_code
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

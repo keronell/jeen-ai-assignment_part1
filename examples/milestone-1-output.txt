@@ -1,0 +1,31 @@
+$ python index_documents.py --file docs/support-guide.pdf --strategy paragraph
+Embedding 3 chunk(s) from support-guide.pdf using 'paragraph' strategy...
+Indexed support-guide.pdf (docs/support-guide.pdf): 3 chunk(s) committed, strategy 'paragraph'.
+
+$ python search.py --query "I forgot my credentials" --top-k 3
+Top 3 result(s) for "I forgot my credentials":
+
+#1  similarity 0.6863  |  support-guide.pdf, page 1  |  strategy=paragraph  chunk=0  id=1
+    Acme Cloud Customer Support Guide Password Recovery If you cannot sign in because you no longer
+    remember your password, open the sign-in page and select the Forgot password link below the
+    login form. Enter the email address registered to your account and we will send a reset link
+    that stays valid for thirty minutes. Follow the link, choose a new password of at least twelve
+    characters, and sign in again. If the reset email does not arrive within five minutes, check
+    your spam folder before contacting support.
+
+#2  similarity 0.5885  |  support-guide.pdf, page 1  |  strategy=paragraph  chunk=1  id=2
+    Invoices and Billing History Every invoice we issue is stored in the Billing section of your
+    account dashboard. Open Settings, choose Billing, and select Invoice history to see a list of
+    all past statements ordered by month. Each statement can be downloaded as a PDF for your
+    accounting team. Invoices are generated on the first business day of each month and are also
+    emailed to the billing contact on file.
+
+#3  similarity 0.5492  |  support-guide.pdf, page 1  |  strategy=paragraph  chunk=2  id=3
+    Cancelling Your Subscription You can end your plan at any time without calling us. Go to
+    Settings, select Subscription, and click Cancel plan. Your workspace remains fully available
+    until the end of the current billing period, after which it switches to read-only mode. We keep
+    your data for ninety days after cancellation, so you can export it or reactivate the plan
+    without losing anything.
+
+$ python index_documents.py --file docs/support-guide.pdf --strategy paragraph   # second run
+Already indexed: support-guide.pdf (docs/support-guide.pdf) with strategy 'paragraph'. Nothing to do.

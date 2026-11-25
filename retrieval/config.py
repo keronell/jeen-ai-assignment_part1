@@ -1,0 +1,48 @@
+"""Configuration loaded from the environment and the project's .env file.
+
+Secrets are only read here and are never printed or logged.
+"""
+
+from __future__ import annotations
+
+import os
+from dataclasses import dataclass
+from pathlib import Path
+
+from dotenv import load_dotenv
+
+from retrieval.errors import ConfigError
+
+PROJECT_ROOT = Path(__file__).resolve().parent.parent
+
+EMBEDDING_MODEL = "gemini-embedding-001"
+EMBEDDING_DIM = 768
+EMBEDDING_BATCH_SIZE = 100
+MAX_CHUNK_CHARS = 1500
+
+
+@dataclass(frozen=True)
+class Settings:
+    gemini_api_key: str | None
+    postgres_url: str
+
+    def __repr__(self) -> str:  # never expose secrets through repr()
+        return "Settings(gemini_api_key=***, postgres_url=***)"
+
+
+def load_settings(require_gemini: bool = True) -> Settings:
+    """Load settings from the environment, falling back to PROJECT_ROOT/.env."""
+    load_dotenv(PROJECT_ROOT / ".env")
+    key = os.getenv("GEMINI_API_KEY", "").strip() or None
+    url = os.getenv("POSTGRES_URL", "").strip()
+    missing = []
+    if require_gemini and not key:
+        missing.append("GEMINI_API_KEY")
+    if not url:
+        missing.append("POSTGRES_URL")
+    if missing:
+        raise ConfigError(
+            f"Missing required setting(s): {', '.join(missing)}. "
+            "Copy .env.example to .env and fill in the values."
+        )
+    return Settings(gemini_api_key=key, postgres_url=url)
