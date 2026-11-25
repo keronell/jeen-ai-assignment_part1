@@ -29,6 +29,10 @@ python search.py --query "I forgot my credentials"
 
 ## How it works
 
+![Indexing: a PDF or DOCX is split into passages, each embedded by Gemini and stored in PostgreSQL with pgvector. Search: the query is embedded and compared with the stored passages by cosine similarity, returning ranked results.](assets/architecture.png)
+
+Step by step:
+
 ```
 index_documents.py
   file ─▶ validate ─▶ extract text ─▶ clean ─▶ chunk ─▶ cap at 1,500 chars
@@ -438,6 +442,7 @@ retrieval/
   embeddings.py           Gemini embeddings: batching, retries, shape checks
   db.py                   schema, versioned transactional writes, similarity search
   errors.py               error types and exit codes
+assets/architecture.png   pipeline diagram used in this README
 docs/                     sample PDF and DOCX
 examples/                 captured output: milestone, error handling, retrieval scores
 scripts/make_sample_docs.py  generates the sample documents
