@@ -53,6 +53,15 @@ def test_short_line_ending_with_period_ends_paragraph():
     ]
 
 
+def test_short_hebrew_line_ending_with_period_ends_paragraph():
+    long_line = "שורה ארוכה מאוד של טקסט שממלאת את כל רוחב העמוד וממשיכה עוד ועוד"
+    text = f"{long_line}\nוכאן הפסקה מסתיימת.\nפסקה חדשה מתחילה כאן."
+    assert rebuild_pdf_paragraphs(text) == [
+        f"{long_line} וכאן הפסקה מסתיימת.",
+        "פסקה חדשה מתחילה כאן.",
+    ]
+
+
 def test_hyphenated_word_is_rejoined():
     assert rebuild_pdf_paragraphs("automatic recov-\nery of accounts") == ["automatic recovery of accounts"]
 

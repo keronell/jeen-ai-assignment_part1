@@ -77,6 +77,14 @@ def test_sentence_keeps_punctuation_and_short_answer_together():
         ('He said "Stop." Then he left.', ['He said "Stop."', "Then he left."]),
         ("Version 2.5 is out. Upgrade now.", ["Version 2.5 is out.", "Upgrade now."]),
         ("no punctuation at all", ["no punctuation at all"]),
+        # Hebrew has no letter case; its sentences must still be split.
+        ("שלום לכולם. זה משפט שני. וזה משפט שלישי.",
+         ["שלום לכולם.", "זה משפט שני.", "וזה משפט שלישי."]),
+        ('הוא אמר "עצור." ואז הלך.', ['הוא אמר "עצור."', "ואז הלך."]),
+        ("Mixed text. שורה בעברית. Back to English.",
+         ["Mixed text.", "שורה בעברית.", "Back to English."]),
+        # A lowercase Latin letter does not start a sentence (known limitation).
+        ("Open at approx. ten each day.", ["Open at approx. ten each day."]),
     ],
 )
 def test_split_sentences(text, expected):

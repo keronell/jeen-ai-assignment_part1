@@ -10,6 +10,7 @@ import re
 from dataclasses import dataclass
 from typing import Callable
 
+from retrieval.clean import starts_sentence
 from retrieval.config import MAX_CHUNK_CHARS
 from retrieval.extract import Block
 
@@ -32,8 +33,9 @@ ABBREVIATIONS = {
     "oct.", "nov.", "dec.",
 }
 # Candidate boundary: terminal punctuation (plus closing quotes/brackets), then
-# whitespace, then something that can start a sentence.
-_BOUNDARY = re.compile(r"[.!?]+[\"'”’)\]]*\s+(?=[\"'“‘(\[]?[A-Z0-9])")
+# whitespace. It only counts if the following text starts a sentence
+# (clean.starts_sentence), which also accepts caseless scripts such as Hebrew.
+_BOUNDARY = re.compile(r"[.!?]+[\"'”’)\]]*\s+")
 _INITIALISM = re.compile(r"^(?:[A-Za-z]\.)+$")  # "J.", "U.S.", "e.g."
 
 
@@ -102,8 +104,9 @@ def fixed_chunks(
 def split_sentences(text: str) -> list[str]:
     """Split text into sentences, keeping punctuation with its sentence.
 
-    A boundary is terminal punctuation followed by whitespace and a capital
-    letter, digit, or opening quote. Known abbreviations ("e.g.", "Dr.") and
+    A boundary is terminal punctuation followed by whitespace and text that
+    starts a sentence: a capital letter, a digit, or a letter from a caseless
+    script such as Hebrew, optionally after an opening quote. Known abbreviations ("e.g.", "Dr.") and
     initials ("J.", "U.S.") do not end a sentence. Text after the last boundary
     is kept even without final punctuation.
     """
@@ -111,6 +114,8 @@ def split_sentences(text: str) -> list[str]:
     start = 0
     for match in _BOUNDARY.finditer(text):
         end = match.end()
+        if not starts_sentence(text[end:]):
+            continue
         candidate = text[start:end].strip()
         last_token = candidate.split()[-1] if candidate else ""
         if last_token.lower() in ABBREVIATIONS or _INITIALISM.match(last_token):

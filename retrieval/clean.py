@@ -17,6 +17,7 @@ TERMINAL_PUNCTUATION = (".", "!", "?", ":", '."', ".'", ".”", "?”", "!”")
 SHORT_LINE_RATIO = 0.9
 
 _CONTROL_CHARS = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]")
+_OPENERS = "\"'“‘(["  # may precede the first letter of a sentence
 _SPACES = re.compile(r"[ \t ]+")
 
 
@@ -33,7 +34,23 @@ def normalize_text(text: str) -> str:
 
 
 def ends_paragraph(text: str) -> bool:
+    """True if the text ends with sentence-final punctuation."""
     return text.rstrip().endswith(TERMINAL_PUNCTUATION)
+
+
+def starts_sentence(text: str) -> bool:
+    """True if ``text`` begins the way a new sentence or paragraph can.
+
+    That is a digit, an uppercase letter, or a letter from a script without
+    letter case (Hebrew, Arabic, CJK, ...), optionally after an opening quote
+    or bracket. A lowercase Latin letter does not start a sentence, which keeps
+    "approx. ten" or "a.m. on" together.
+    """
+    stripped = text.lstrip(_OPENERS)
+    if not stripped:
+        return False
+    first = stripped[0]
+    return first.isdigit() or (first.isalpha() and not first.islower())
 
 
 def _join_lines(left: str, right: str) -> str:
@@ -49,8 +66,8 @@ def rebuild_pdf_paragraphs(page_text: str) -> list[str]:
     Rules:
     * A blank line always ends a paragraph.
     * A line that ends with terminal punctuation, is shorter than most lines on
-      the page, and is followed by a line starting with an uppercase letter or
-      digit ends a paragraph.
+      the page, and is followed by a line that starts a sentence (see
+      ``starts_sentence``) ends a paragraph.
     * Every other line break is a soft wrap and is joined with a space.
     Lines without terminal punctuation (such as headings) therefore join the
     text that follows them, which keeps a heading with its section.
@@ -71,7 +88,7 @@ def rebuild_pdf_paragraphs(page_text: str) -> list[str]:
             nxt
             and ends_paragraph(line)
             and len(line) < SHORT_LINE_RATIO * longest
-            and (nxt[0].isupper() or nxt[0].isdigit())
+            and starts_sentence(nxt)
         ):
             paragraphs.append(current)
             current = ""
