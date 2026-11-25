@@ -1,7 +1,9 @@
 """Generate the sample documents used in the README demo.
 
 Usage:
-    python scripts/make_sample_docs.py [--out-dir docs]
+    python scripts/make_sample_docs.py [--out-dir docs] [--force]
+
+Writes docs/support-guide.pdf and docs/billing-faq.docx.
 
 Requires reportlab (listed in requirements-dev.txt). The generated PDF uses
 real text wrapping, so each paragraph spans several lines in the PDF. That
@@ -50,6 +52,59 @@ SUPPORT_GUIDE = [
 ]
 
 
+BILLING_FAQ = [
+    ("title", "Acme Cloud Billing FAQ"),
+    ("h", "Which payment methods do you accept?"),
+    (
+        "p",
+        "We accept major credit cards, e.g. Visa, Mastercard and American Express, as well as "
+        "bank transfers for annual plans. Payments are processed in U.S. dollars by default. "
+        "Customers in the EU can switch the billing currency to euros in Settings.",
+    ),
+    ("h", "How do refunds work?"),
+    (
+        "p",
+        "If you cancel within fourteen days of a new annual subscription, you receive a full "
+        "refund. After that period, unused months are not refunded, but your plan stays active "
+        "until the end of the term. Refunds are returned to the original payment method within "
+        "five to ten business days.",
+    ),
+    ("h", "What happens when a payment fails?"),
+    (
+        "p",
+        "When a card payment fails we retry it automatically three times over the following "
+        "week, and each retry is announced by email to the billing contact so that someone on "
+        "your team has the chance to update the card details, confirm that the bank has not "
+        "blocked the charge, or switch to a bank transfer before the final attempt, because "
+        "after the third failed attempt the workspace is moved to read-only mode until the "
+        "outstanding balance is paid in full and the account is reactivated by our billing "
+        "team, which usually happens within one business day of the payment arriving.",
+    ),
+    ("h", "Can I get invoices with my company's VAT number?"),
+    (
+        "p",
+        "Yes. Add your company name, address and VAT number under Settings, then Billing "
+        "details. New invoices will include them automatically. Contact Dr. Rivera's finance "
+        "team if you need an earlier invoice reissued",
+    ),
+]
+
+
+def build_billing_faq(path: Path) -> None:
+    import docx
+
+    document = docx.Document()
+    for kind, text in BILLING_FAQ:
+        if kind == "title":
+            document.add_heading(text, level=0)
+        elif kind == "h":
+            document.add_heading(text, level=2)
+        else:
+            document.add_paragraph(text)
+    document.core_properties.title = "Acme Cloud Billing FAQ"
+    document.save(str(path))
+
+
 def build_support_guide(path: Path) -> None:
     styles = getSampleStyleSheet()
     story = []
@@ -62,11 +117,18 @@ def build_support_guide(path: Path) -> None:
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--out-dir", type=Path, default=Path(__file__).resolve().parent.parent / "docs")
+    parser.add_argument("--force", action="store_true", help="Overwrite existing files")
     args = parser.parse_args()
     args.out_dir.mkdir(parents=True, exist_ok=True)
-    target = args.out_dir / "support-guide.pdf"
-    build_support_guide(target)
-    print(f"Wrote {target.name}")
+    for name, build in (("support-guide.pdf", build_support_guide), ("billing-faq.docx", build_billing_faq)):
+        target = args.out_dir / name
+        if target.exists() and not args.force:
+            # Regenerating changes the file bytes (embedded timestamps), which the
+            # indexer treats as a new version of the document.
+            print(f"Skipped {target.name} (exists; use --force to overwrite)")
+            continue
+        build(target)
+        print(f"Wrote {target.name}")
 
 
 if __name__ == "__main__":
