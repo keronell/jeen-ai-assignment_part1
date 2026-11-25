@@ -86,11 +86,18 @@ def ensure_schema(conn: psycopg.Connection) -> None:
 
 
 def source_state(conn: psycopg.Connection, source_id: str) -> tuple[str | None, set[str]]:
-    """Return (current content hash, strategies stored) for a source."""
-    rows = conn.execute(
-        "SELECT DISTINCT content_hash, split_strategy FROM document_chunks WHERE source_id = %s",
-        (source_id,),
-    ).fetchall()
+    """Return (current content hash, strategies stored) for a source.
+
+    The hash is None when nothing is stored, or when rows of more than one
+    version exist (the caller then replaces them all).
+    """
+    try:
+        rows = conn.execute(
+            "SELECT DISTINCT content_hash, split_strategy FROM document_chunks WHERE source_id = %s",
+            (source_id,),
+        ).fetchall()
+    except psycopg.Error as exc:
+        raise DatabaseError("Could not read the document's indexed state.") from exc
     if not rows:
         return None, set()
     hashes = {r[0] for r in rows}

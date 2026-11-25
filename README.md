@@ -352,20 +352,21 @@ roots share a database, `/project-a/docs/guide.pdf` and `/project-b/docs/guide.p
 | Exit code | Meaning | Examples |
 |---|---|---|
 | `0` | Success | Indexed; already indexed; search results; no results |
-| `1` | Unexpected error | |
+| `1` | Unexpected error | Any other failure: one line naming the error type, with secrets removed. No traceback. |
 | `2` | Invalid arguments | Unknown strategy, blank query, `--top-k 0` |
 | `3` | Configuration error | `GEMINI_API_KEY` or `POSTGRES_URL` missing |
 | `4` | Input file error | File not found, unsupported type, corrupt or password-protected file |
 | `5` | No extractable text | Scanned or image-only PDF, empty DOCX |
 | `6` | Embedding failure | Invalid API key, quota exhausted, Gemini unavailable after retries |
 | `7` | Database failure | PostgreSQL unreachable, wrong credentials, write failed (rolled back) |
+| `130` | Interrupted | Ctrl+C. A write in progress is rolled back. |
 
 Required cases from the assignment:
 
 - **Missing file / unsupported file type**: checked first, before reading the file (exit 4).
 - **Document with no text**: reported with a hint that it may be scanned (exit 5).
-- **Embedding failure**: rate limits (429), server errors (5xx), and network errors are retried up to
-  4 times with exponential backoff. Other errors fail immediately with a clear message (exit 6), and
+- **Embedding failure**: every request has a 60-second timeout. Rate limits (429), server errors (5xx),
+  network errors, and timeouts are retried up to 4 times with exponential backoff. Other errors fail immediately with a clear message (exit 6), and
   nothing is written.
 - **Database connection failure**: detected before any Gemini call (exit 7). The message never
   contains the connection string.
@@ -442,6 +443,7 @@ retrieval/
   embeddings.py           Gemini embeddings: batching, retries, shape checks
   db.py                   schema, versioned transactional writes, similarity search
   errors.py               error types and exit codes
+  cli.py                  shared CLI error handling: exit codes, Ctrl+C, secret redaction
 assets/architecture.png   pipeline diagram used in this README
 docs/                     sample PDF and DOCX
 examples/                 captured output: milestone, error handling, retrieval scores

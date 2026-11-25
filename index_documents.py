@@ -12,10 +12,10 @@ import sys
 from pathlib import Path
 
 from retrieval.chunking import STRATEGIES, chunk_blocks
+from retrieval.cli import run_cli
 from retrieval.config import PROJECT_ROOT, STRATEGY_NAMES, load_settings
 from retrieval.db import ChunkRow, connect, source_state, write_document
 from retrieval.embeddings import Embedder
-from retrieval.errors import AppError
 from retrieval.extract import extract_blocks, validate_input_path
 
 
@@ -98,13 +98,9 @@ def run(args: argparse.Namespace) -> None:
 
 
 def main(argv: list[str] | None = None) -> int:
+    """Parse arguments, run, and return the process exit code (see retrieval/errors.py)."""
     args = parse_args(argv)
-    try:
-        run(args)
-    except AppError as exc:
-        print(f"Error: {exc}", file=sys.stderr)
-        return exc.exit_code
-    return 0
+    return run_cli(lambda: run(args))
 
 
 if __name__ == "__main__":

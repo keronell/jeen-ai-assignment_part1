@@ -10,10 +10,10 @@ import argparse
 import sys
 import textwrap
 
+from retrieval.cli import run_cli
 from retrieval.config import STRATEGY_NAMES, load_settings
 from retrieval.db import connect, count_chunks, search
 from retrieval.embeddings import Embedder
-from retrieval.errors import AppError
 
 
 def positive_int(value: str) -> int:
@@ -69,13 +69,9 @@ def run(args: argparse.Namespace) -> None:
 
 
 def main(argv: list[str] | None = None) -> int:
+    """Parse arguments, run, and return the process exit code (see retrieval/errors.py)."""
     args = parse_args(argv)
-    try:
-        run(args)
-    except AppError as exc:
-        print(f"Error: {exc}", file=sys.stderr)
-        return exc.exit_code
-    return 0
+    return run_cli(lambda: run(args))
 
 
 if __name__ == "__main__":
