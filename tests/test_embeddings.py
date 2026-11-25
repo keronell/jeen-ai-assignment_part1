@@ -114,3 +114,22 @@ def test_wrong_dimension_is_rejected():
     emb, _ = make_embedder([lambda texts: SimpleNamespace(embeddings=[SimpleNamespace(values=[0.0] * 3072)])])
     with pytest.raises(EmbeddingError, match="size 3072, expected 768"):
         emb.embed_query("q")
+
+
+def test_client_is_created_with_a_request_timeout(monkeypatch):
+    from google import genai
+
+    created = {}
+    monkeypatch.setattr(genai, "Client", lambda **kwargs: created.update(kwargs))
+    Embedder("key")
+    assert created["http_options"].timeout == embeddings.REQUEST_TIMEOUT_SECONDS * 1000
+
+
+def test_request_timeout_is_retried_then_reported():
+    class ReadTimeout(Exception):  # the name httpx gives a stalled request
+        pass
+
+    emb, models = make_embedder([ReadTimeout()] * 4)
+    with pytest.raises(EmbeddingError, match=r"failed after 4 attempts \(ReadTimeout\)"):
+        emb.embed_query("q")
+    assert len(models.calls) == 4
