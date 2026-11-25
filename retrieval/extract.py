@@ -1,0 +1,100 @@
+"""Extract ordered, cleaned paragraphs from PDF and DOCX files."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from pathlib import Path
+
+from retrieval.clean import clean_paragraph, ends_paragraph, rebuild_pdf_paragraphs
+from retrieval.errors import InputFileError, NoTextError
+
+SUPPORTED_EXTENSIONS = {".pdf", ".docx"}
+
+
+@dataclass(frozen=True)
+class Block:
+    """One paragraph of source text. ``page`` is 1-based for PDFs, None for DOCX."""
+
+    text: str
+    page: int | None
+
+
+def validate_input_path(path: Path) -> None:
+    if not path.exists():
+        raise InputFileError(f"File not found: {path.name}")
+    if not path.is_file():
+        raise InputFileError(f"Not a file: {path.name}")
+    if path.suffix.lower() not in SUPPORTED_EXTENSIONS:
+        raise InputFileError(
+            f"Unsupported file type '{path.suffix or '(none)'}'. Supported types: .pdf, .docx"
+        )
+
+
+def extract_blocks(path: Path) -> list[Block]:
+    """Return the document's paragraphs in reading order.
+
+    Raises InputFileError for unreadable files and NoTextError when the document
+    contains no extractable text (for example a scanned, image-only PDF).
+    """
+    validate_input_path(path)
+    if path.suffix.lower() == ".pdf":
+        blocks = _extract_pdf(path)
+    else:
+        blocks = _extract_docx(path)
+    blocks = [b for b in blocks if b.text]
+    if not blocks:
+        hint = " It may be a scanned or image-only document." if path.suffix.lower() == ".pdf" else ""
+        raise NoTextError(f"No extractable text found in {path.name}.{hint}")
+    return blocks
+
+
+def _extract_pdf(path: Path) -> list[Block]:
+    from pypdf import PdfReader
+    from pypdf.errors import PdfReadError
+
+    try:
+        reader = PdfReader(path)
+        if reader.is_encrypted:
+            try:
+                ok = reader.decrypt("")
+            except Exception as exc:  # missing crypto backend or bad encryption
+                raise InputFileError(f"{path.name} is encrypted and cannot be read.") from exc
+            if not ok:
+                raise InputFileError(f"{path.name} is password-protected and cannot be read.")
+        blocks: list[Block] = []
+        for page_no, page in enumerate(reader.pages, start=1):
+            text = page.extract_text() or ""
+            for para in rebuild_pdf_paragraphs(text):
+                para = clean_paragraph(para)
+                if not para:
+                    continue
+                # A paragraph that continues across a page break: the previous
+                # page's last block did not end a sentence.
+                if blocks and blocks[-1].page == page_no - 1 and not ends_paragraph(blocks[-1].text) \
+                        and _is_first_block_of_page(blocks, page_no):
+                    prev = blocks.pop()
+                    blocks.append(Block(f"{prev.text} {para}", prev.page))
+                else:
+                    blocks.append(Block(para, page_no))
+        return blocks
+    except InputFileError:
+        raise
+    except (PdfReadError, ValueError, KeyError, TypeError, OSError) as exc:
+        raise InputFileError(f"Could not read {path.name}: the PDF appears to be corrupt.") from exc
+
+
+def _is_first_block_of_page(blocks: list[Block], page_no: int) -> bool:
+    return not any(b.page == page_no for b in blocks)
+
+
+def _extract_docx(path: Path) -> list[Block]:
+    import docx
+    from docx.opc.exceptions import PackageNotFoundError
+
+    try:
+        document = docx.Document(str(path))
+    except (PackageNotFoundError, KeyError, ValueError, OSError) as exc:
+        raise InputFileError(f"Could not read {path.name}: the DOCX appears to be corrupt.") from exc
+    except Exception as exc:  # zipfile.BadZipFile, lxml errors, ...
+        raise InputFileError(f"Could not read {path.name}: the DOCX appears to be corrupt.") from exc
+    return [Block(clean_paragraph(p.text), None) for p in document.paragraphs]

@@ -1,0 +1,195 @@
+"""PostgreSQL + pgvector storage: schema, versioned writes, and similarity search."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from typing import Sequence
+
+import psycopg
+
+from retrieval.config import EMBEDDING_DIM
+from retrieval.errors import DatabaseError
+
+SCHEMA_SQL = f"""
+CREATE TABLE IF NOT EXISTS document_chunks (
+    id             bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    chunk_text     text        NOT NULL,
+    embedding      vector({EMBEDDING_DIM}) NOT NULL,
+    filename       text        NOT NULL,
+    source_id      text        NOT NULL,
+    split_strategy text        NOT NULL CHECK (split_strategy IN ('fixed', 'sentence', 'paragraph')),
+    created_at     timestamptz NOT NULL DEFAULT now(),
+    content_hash   text        NOT NULL,
+    chunk_index    integer     NOT NULL,
+    page_number    integer,
+    UNIQUE (source_id, split_strategy, chunk_index)
+);
+CREATE INDEX IF NOT EXISTS document_chunks_source_id_idx ON document_chunks (source_id);
+"""
+
+
+@dataclass(frozen=True)
+class ChunkRow:
+    chunk_text: str
+    embedding: Sequence[float]
+    chunk_index: int
+    page_number: int | None
+
+
+@dataclass(frozen=True)
+class SearchHit:
+    id: int
+    filename: str
+    source_id: str
+    split_strategy: str
+    chunk_index: int
+    page_number: int | None
+    chunk_text: str
+    similarity: float
+
+
+def connect(postgres_url: str) -> psycopg.Connection:
+    """Open a connection, create the schema if needed, and register pgvector."""
+    try:
+        conn = psycopg.connect(postgres_url, connect_timeout=5)
+    except psycopg.OperationalError as exc:
+        raise DatabaseError(_describe_connect_error(exc)) from exc
+    except psycopg.Error as exc:  # e.g. malformed URL; its message may echo the URL
+        raise DatabaseError("POSTGRES_URL is not a valid PostgreSQL connection string.") from exc
+    try:
+        ensure_schema(conn)
+        from pgvector.psycopg import register_vector
+
+        register_vector(conn)
+    except psycopg.Error as exc:
+        conn.close()
+        raise DatabaseError(f"Could not prepare the database schema: {exc.diag.message_primary or type(exc).__name__}.") from exc
+    return conn
+
+
+def _describe_connect_error(exc: psycopg.OperationalError) -> str:
+    # Map to fixed messages; never echo the raw error, which can include connection details.
+    text = str(exc).lower()
+    if "password authentication failed" in text:
+        return "PostgreSQL rejected the credentials in POSTGRES_URL."
+    if "does not exist" in text:
+        return "The database named in POSTGRES_URL does not exist."
+    if "timeout" in text or "timed out" in text:
+        return "Timed out connecting to PostgreSQL. Is the database running (docker compose up -d)?"
+    return "Could not connect to PostgreSQL. Is the database running (docker compose up -d) and is POSTGRES_URL correct?"
+
+
+def ensure_schema(conn: psycopg.Connection) -> None:
+    with conn.transaction():
+        conn.execute("CREATE EXTENSION IF NOT EXISTS vector")
+        conn.execute(SCHEMA_SQL)
+
+
+def source_state(conn: psycopg.Connection, source_id: str) -> tuple[str | None, set[str]]:
+    """Return (current content hash, strategies stored) for a source."""
+    rows = conn.execute(
+        "SELECT DISTINCT content_hash, split_strategy FROM document_chunks WHERE source_id = %s",
+        (source_id,),
+    ).fetchall()
+    if not rows:
+        return None, set()
+    hashes = {r[0] for r in rows}
+    current = next(iter(hashes)) if len(hashes) == 1 else None
+    return current, {r[1] for r in rows}
+
+
+def write_document(
+    conn: psycopg.Connection,
+    *,
+    source_id: str,
+    filename: str,
+    strategy: str,
+    content_hash: str,
+    rows: Sequence[ChunkRow],
+    replace_source: bool,
+) -> int:
+    """Store one document's chunks in a single transaction.
+
+    If ``replace_source`` is true, every existing row for the source (all
+    strategies) is deleted first. Any failure rolls the whole transaction back,
+    leaving the previous version intact. Returns the number of rows deleted.
+    """
+    from pgvector import Vector
+
+    try:
+        with conn.transaction():
+            deleted = 0
+            if replace_source:
+                deleted = conn.execute(
+                    "DELETE FROM document_chunks WHERE source_id = %s", (source_id,)
+                ).rowcount
+            with conn.cursor() as cur:
+                cur.executemany(
+                    """
+                    INSERT INTO document_chunks
+                        (chunk_text, embedding, filename, source_id, split_strategy,
+                         content_hash, chunk_index, page_number)
+                    VALUES (%s, %s, %s, %s, %s, %s, %s, %s)
+                    """,
+                    [
+                        (r.chunk_text, Vector(list(r.embedding)), filename, source_id, strategy,
+                         content_hash, r.chunk_index, r.page_number)
+                        for r in rows
+                    ],
+                )
+        return deleted
+    except psycopg.Error as exc:
+        detail = exc.diag.message_primary if getattr(exc, "diag", None) else None
+        raise DatabaseError(
+            f"Writing chunks failed and was rolled back; the previous version is unchanged"
+            f"{': ' + detail if detail else ''}."
+        ) from exc
+
+
+def _filters(strategy: str | None, filename: str | None) -> tuple[str, list]:
+    clauses, params = [], []
+    if strategy:
+        clauses.append("split_strategy = %s")
+        params.append(strategy)
+    if filename:
+        clauses.append("filename = %s")
+        params.append(filename)
+    return (" WHERE " + " AND ".join(clauses)) if clauses else "", params
+
+
+def count_chunks(conn: psycopg.Connection, strategy: str | None = None, filename: str | None = None) -> int:
+    where, params = _filters(strategy, filename)
+    try:
+        return conn.execute(f"SELECT count(*) FROM document_chunks{where}", params).fetchone()[0]
+    except psycopg.Error as exc:
+        raise DatabaseError("Could not query the document_chunks table.") from exc
+
+
+def search(
+    conn: psycopg.Connection,
+    query_vector: Sequence[float],
+    top_k: int,
+    min_score: float | None = None,
+    strategy: str | None = None,
+    filename: str | None = None,
+) -> list[SearchHit]:
+    """Exact nearest-neighbour search by cosine distance."""
+    from pgvector import Vector
+
+    where, params = _filters(strategy, filename)
+    qv = Vector(list(query_vector))
+    sql = f"""
+        SELECT id, filename, source_id, split_strategy, chunk_index, page_number, chunk_text,
+               1 - (embedding <=> %s) AS similarity
+        FROM document_chunks{where}
+        ORDER BY embedding <=> %s, id
+        LIMIT %s
+    """
+    try:
+        rows = conn.execute(sql, [qv, *params, qv, top_k]).fetchall()
+    except psycopg.Error as exc:
+        raise DatabaseError("Similarity search query failed.") from exc
+    hits = [SearchHit(*row) for row in rows]
+    if min_score is not None:
+        hits = [h for h in hits if h.similarity >= min_score]
+    return hits
