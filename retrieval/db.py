@@ -36,6 +36,8 @@ DUPLICATE_OVERLAP = 0.6
 
 @dataclass(frozen=True)
 class ChunkRow:
+    """One chunk ready to insert: its text, embedding, position, and PDF page."""
+
     chunk_text: str
     embedding: Sequence[float]
     chunk_index: int
@@ -44,6 +46,8 @@ class ChunkRow:
 
 @dataclass(frozen=True)
 class SearchHit:
+    """One search result; ``similarity`` is 1 - cosine distance (1 = same meaning)."""
+
     id: int
     filename: str
     source_id: str
@@ -91,6 +95,7 @@ def _describe_connect_error(exc: psycopg.OperationalError) -> str:
 
 
 def ensure_schema(conn: psycopg.Connection) -> None:
+    """Create the pgvector extension, the document_chunks table, and its index if missing."""
     with conn.transaction():
         conn.execute("CREATE EXTENSION IF NOT EXISTS vector")
         conn.execute(SCHEMA_SQL)
@@ -176,6 +181,7 @@ def _filters(strategy: str | None, filename: str | None) -> tuple[str, list]:
 
 
 def count_chunks(conn: psycopg.Connection, strategy: str | None = None, filename: str | None = None) -> int:
+    """Number of stored chunks, optionally limited to one strategy and/or file name."""
     where, params = _filters(strategy, filename)
     try:
         return conn.execute(f"SELECT count(*) FROM document_chunks{where}", params).fetchone()[0]

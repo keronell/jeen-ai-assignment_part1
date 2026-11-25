@@ -19,24 +19,36 @@ from __future__ import annotations
 
 
 class AppError(Exception):
+    """Base class for expected failures; the CLI prints the message and exits with ``exit_code``."""
+
     exit_code = 1
 
 
 class ConfigError(AppError):
+    """A required setting (GEMINI_API_KEY, POSTGRES_URL) is missing."""
+
     exit_code = 3
 
 
 class InputFileError(AppError):
+    """The input file is missing, unsupported, corrupt, or encrypted."""
+
     exit_code = 4
 
 
 class NoTextError(AppError):
+    """The document contains no extractable text (e.g. a scanned PDF)."""
+
     exit_code = 5
 
 
 class EmbeddingError(AppError):
+    """The Gemini embedding request failed (after retries where they apply)."""
+
     exit_code = 6
 
 
 class DatabaseError(AppError):
+    """PostgreSQL could not be reached, or a query or write failed."""
+
     exit_code = 7

@@ -43,6 +43,7 @@ def print_progress(done: int, total: int) -> None:
 
 
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
+    """Parse the command line: --file, --strategy, and optional --source-root."""
     parser = argparse.ArgumentParser(description="Index a PDF or DOCX file for semantic search.")
     parser.add_argument("--file", required=True, type=Path, help="Path to a .pdf or .docx file")
     parser.add_argument(
@@ -59,6 +60,11 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
 
 
 def run(args: argparse.Namespace) -> None:
+    """Index one file: validate, extract, chunk, check the stored version, embed, and write.
+
+    Every free local check and the database check run before the paid Gemini call.
+    Failures are raised as AppError subclasses.
+    """
     path: Path = args.file
     strategy: str = args.strategy
 

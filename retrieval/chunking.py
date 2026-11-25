@@ -41,6 +41,8 @@ _INITIALISM = re.compile(r"^(?:[A-Za-z]\.)+$")  # "J.", "U.S.", "e.g."
 
 @dataclass(frozen=True)
 class Chunk:
+    """One passage to embed; ``page`` is the 1-based PDF page it starts on (None for DOCX)."""
+
     text: str
     page: int | None
 
@@ -191,6 +193,7 @@ def split_text(text: str, max_chars: int = MAX_CHUNK_CHARS) -> list[str]:
 
 
 def enforce_max_chars(chunks: list[Chunk], max_chars: int = MAX_CHUNK_CHARS) -> list[Chunk]:
+    """Split every chunk longer than ``max_chars`` (see ``split_text``), keeping order and page."""
     out: list[Chunk] = []
     for chunk in chunks:
         out.extend(Chunk(piece, chunk.page) for piece in split_text(chunk.text, max_chars))
@@ -201,6 +204,7 @@ def enforce_max_chars(chunks: list[Chunk], max_chars: int = MAX_CHUNK_CHARS) -> 
 
 
 def chunk_blocks(blocks: list[Block], strategy: str) -> list[Chunk]:
+    """Apply the named strategy, then the character cap. Raises ValueError for an unknown name."""
     try:
         splitter = STRATEGIES[strategy]
     except KeyError:

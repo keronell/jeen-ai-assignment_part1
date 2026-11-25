@@ -91,6 +91,7 @@ BILLING_FAQ = [
 
 
 def build_billing_faq(path: Path) -> None:
+    """Write the sample billing FAQ (DOCX) to ``path``."""
     import docx
 
     document = docx.Document()
@@ -106,6 +107,7 @@ def build_billing_faq(path: Path) -> None:
 
 
 def build_support_guide(path: Path) -> None:
+    """Write the sample support guide (PDF) to ``path``."""
     styles = getSampleStyleSheet()
     story = []
     for kind, text in SUPPORT_GUIDE:
@@ -115,6 +117,7 @@ def build_support_guide(path: Path) -> None:
 
 
 def main() -> None:
+    """Generate the sample documents in docs/, skipping existing files unless --force is given."""
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--out-dir", type=Path, default=Path(__file__).resolve().parent.parent / "docs")
     parser.add_argument("--force", action="store_true", help="Overwrite existing files")

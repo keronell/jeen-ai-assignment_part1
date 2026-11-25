@@ -26,6 +26,8 @@ STRATEGY_NAMES = ("fixed", "sentence", "paragraph")
 
 @dataclass(frozen=True)
 class Settings:
+    """Connection settings read from the environment / .env. Never printed."""
+
     gemini_api_key: str | None
     postgres_url: str
 

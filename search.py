@@ -40,6 +40,7 @@ def similarity_score(value: str) -> float:
 
 
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
+    """Parse the command line; a blank --query is rejected with exit code 2."""
     parser = argparse.ArgumentParser(description="Search indexed documents by meaning.")
     parser.add_argument("--query", required=True, help="Natural-language search query")
     parser.add_argument("--top-k", type=positive_int, default=3, help="Number of results (default 3)")
@@ -56,6 +57,10 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
 
 
 def run(args: argparse.Namespace) -> None:
+    """Embed the query and print the closest passages, or explain why there are none.
+
+    The database is checked for matching chunks before Gemini is called.
+    """
     settings = load_settings(require_gemini=True)
     with connect(settings.postgres_url) as conn:
         if count_chunks(conn, args.strategy, args.filename) == 0:

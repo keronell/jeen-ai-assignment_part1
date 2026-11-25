@@ -32,6 +32,7 @@ class Block:
 
 
 def validate_input_path(path: Path) -> None:
+    """Check that ``path`` is an existing .pdf or .docx file; raise InputFileError if not."""
     if not path.exists():
         raise InputFileError(f"File not found: {path.name}")
     if not path.is_file():
