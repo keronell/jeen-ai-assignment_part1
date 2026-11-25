@@ -6,6 +6,7 @@ order. ``enforce_max_chars`` then splits any chunk longer than the cap.
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass
 from typing import Callable
 
@@ -15,6 +16,26 @@ from retrieval.extract import Block
 # Paragraphs shorter than this (headings, labels) are merged into the next one.
 MIN_PARAGRAPH_WORDS = 8
 
+# Fixed-size windows: FIXED_WINDOW_WORDS per chunk, consecutive chunks share
+# FIXED_OVERLAP_WORDS words.
+FIXED_WINDOW_WORDS = 120
+FIXED_OVERLAP_WORDS = 20
+
+# Sentence strategy: group whole sentences up to this many words.
+SENTENCE_TARGET_WORDS = 120
+
+# Tokens ending in "." that do not end a sentence (compared in lowercase).
+ABBREVIATIONS = {
+    "e.g.", "i.e.", "etc.", "vs.", "approx.", "dept.", "est.", "fig.", "no.", "nos.",
+    "mr.", "mrs.", "ms.", "dr.", "prof.", "sr.", "jr.", "st.", "inc.", "ltd.", "co.",
+    "corp.", "jan.", "feb.", "mar.", "apr.", "jun.", "jul.", "aug.", "sep.", "sept.",
+    "oct.", "nov.", "dec.",
+}
+# Candidate boundary: terminal punctuation (plus closing quotes/brackets), then
+# whitespace, then something that can start a sentence.
+_BOUNDARY = re.compile(r"[.!?]+[\"'”’)\]]*\s+(?=[\"'“‘(\[]?[A-Z0-9])")
+_INITIALISM = re.compile(r"^(?:[A-Za-z]\.)+$")  # "J.", "U.S.", "e.g."
+
 
 @dataclass(frozen=True)
 class Chunk:
@@ -23,17 +44,24 @@ class Chunk:
 
 
 def paragraph_chunks(blocks: list[Block]) -> list[Chunk]:
-    """One chunk per paragraph; very short paragraphs merge into the next."""
+    """One chunk per paragraph.
+
+    Headings and very short paragraphs (under MIN_PARAGRAPH_WORDS) are carried
+    forward and prepended to the next body paragraph, so a heading always stays
+    with its section, however long the heading is.
+    """
     chunks: list[Chunk] = []
     pending: Block | None = None
     for block in blocks:
         if pending is not None:
-            block = Block(f"{pending.text} {block.text}", pending.page)
-            pending = None
-        if len(block.text.split()) < MIN_PARAGRAPH_WORDS:
-            pending = block
+            merged = Block(f"{pending.text} {block.text}", pending.page)
+        else:
+            merged = block
+        if block.heading or len(block.text.split()) < MIN_PARAGRAPH_WORDS:
+            pending = merged
             continue
-        chunks.append(Chunk(block.text, block.page))
+        pending = None
+        chunks.append(Chunk(merged.text, merged.page))
     if pending is not None:  # trailing short paragraph: attach to the previous chunk
         if chunks:
             last = chunks.pop()
@@ -43,7 +71,87 @@ def paragraph_chunks(blocks: list[Block]) -> list[Chunk]:
     return chunks
 
 
+def fixed_chunks(
+    blocks: list[Block],
+    window: int = FIXED_WINDOW_WORDS,
+    overlap: int = FIXED_OVERLAP_WORDS,
+) -> list[Chunk]:
+    """Sliding windows of ``window`` words; consecutive windows share ``overlap`` words.
+
+    Words are counted across the whole document, ignoring paragraph breaks. The
+    final partial window is kept, and no window is emitted once the previous one
+    already reached the end of the text (so the tail is never pure overlap).
+    """
+    if not 0 <= overlap < window:
+        raise ValueError("overlap must be >= 0 and smaller than window")
+    words: list[tuple[str, int | None]] = [
+        (word, block.page) for block in blocks for word in block.text.split()
+    ]
+    step = window - overlap
+    chunks: list[Chunk] = []
+    start = 0
+    while start < len(words):
+        piece = words[start:start + window]
+        chunks.append(Chunk(" ".join(w for w, _ in piece), piece[0][1]))
+        if start + window >= len(words):
+            break
+        start += step
+    return chunks
+
+
+def split_sentences(text: str) -> list[str]:
+    """Split text into sentences, keeping punctuation with its sentence.
+
+    A boundary is terminal punctuation followed by whitespace and a capital
+    letter, digit, or opening quote. Known abbreviations ("e.g.", "Dr.") and
+    initials ("J.", "U.S.") do not end a sentence. Text after the last boundary
+    is kept even without final punctuation.
+    """
+    sentences: list[str] = []
+    start = 0
+    for match in _BOUNDARY.finditer(text):
+        end = match.end()
+        candidate = text[start:end].strip()
+        last_token = candidate.split()[-1] if candidate else ""
+        if last_token.lower() in ABBREVIATIONS or _INITIALISM.match(last_token):
+            continue
+        sentences.append(candidate)
+        start = end
+    tail = text[start:].strip()
+    if tail:
+        sentences.append(tail)
+    return sentences
+
+
+def sentence_chunks(blocks: list[Block], target: int = SENTENCE_TARGET_WORDS) -> list[Chunk]:
+    """Group consecutive whole sentences into chunks of up to ``target`` words.
+
+    A sentence is never split here; one longer than ``target`` becomes its own
+    chunk (the character cap still applies afterwards). Groups may span
+    paragraph boundaries.
+    """
+    chunks: list[Chunk] = []
+    current: list[str] = []
+    current_words = 0
+    current_page: int | None = None
+    for block in blocks:
+        for sentence in split_sentences(block.text):
+            n = len(sentence.split())
+            if current and current_words + n > target:
+                chunks.append(Chunk(" ".join(current), current_page))
+                current, current_words = [], 0
+            if not current:
+                current_page = block.page
+            current.append(sentence)
+            current_words += n
+    if current:
+        chunks.append(Chunk(" ".join(current), current_page))
+    return chunks
+
+
 STRATEGIES: dict[str, Callable[[list[Block]], list[Chunk]]] = {
+    "fixed": fixed_chunks,
+    "sentence": sentence_chunks,
     "paragraph": paragraph_chunks,
 }
 

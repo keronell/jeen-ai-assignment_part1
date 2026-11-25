@@ -13,10 +13,16 @@ SUPPORTED_EXTENSIONS = {".pdf", ".docx"}
 
 @dataclass(frozen=True)
 class Block:
-    """One paragraph of source text. ``page`` is 1-based for PDFs, None for DOCX."""
+    """One paragraph of source text.
+
+    ``page`` is 1-based for PDFs and None for DOCX. ``heading`` is True when the
+    source marks the paragraph as a title or heading (DOCX styles); PDF headings
+    are already joined to their section by paragraph rebuilding.
+    """
 
     text: str
     page: int | None
+    heading: bool = False
 
 
 def validate_input_path(path: Path) -> None:
@@ -97,4 +103,12 @@ def _extract_docx(path: Path) -> list[Block]:
         raise InputFileError(f"Could not read {path.name}: the DOCX appears to be corrupt.") from exc
     except Exception as exc:  # zipfile.BadZipFile, lxml errors, ...
         raise InputFileError(f"Could not read {path.name}: the DOCX appears to be corrupt.") from exc
-    return [Block(clean_paragraph(p.text), None) for p in document.paragraphs]
+    return [
+        Block(clean_paragraph(p.text), None, heading=_is_heading_style(p))
+        for p in document.paragraphs
+    ]
+
+
+def _is_heading_style(paragraph) -> bool:
+    name = (paragraph.style.name if paragraph.style is not None else "") or ""
+    return name == "Title" or name.startswith("Heading")
