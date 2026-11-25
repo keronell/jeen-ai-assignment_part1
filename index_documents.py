@@ -13,7 +13,7 @@ from pathlib import Path
 
 from retrieval.chunking import STRATEGIES, chunk_blocks
 from retrieval.cli import run_cli
-from retrieval.config import PROJECT_ROOT, STRATEGY_NAMES, load_settings
+from retrieval.config import EMBEDDING_BATCH_SIZE, PROJECT_ROOT, STRATEGY_NAMES, load_settings
 from retrieval.db import ChunkRow, connect, source_state, write_document
 from retrieval.embeddings import Embedder
 from retrieval.extract import extract_blocks, validate_input_path
@@ -29,11 +29,17 @@ def compute_source_id(path: Path, source_root: Path) -> str:
 
 
 def sha256_of(path: Path) -> str:
+    """SHA-256 of the file's bytes, read in 1 MiB blocks; identifies a document version."""
     digest = hashlib.sha256()
     with path.open("rb") as fh:
         for block in iter(lambda: fh.read(1 << 20), b""):
             digest.update(block)
     return digest.hexdigest()
+
+
+def print_progress(done: int, total: int) -> None:
+    """Report embedding progress for documents that need several Gemini batches."""
+    print(f"  Embedded {done}/{total} chunk(s)...", flush=True)
 
 
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
@@ -76,7 +82,9 @@ def run(args: argparse.Namespace) -> None:
 
         # 3. Embed.
         print(f"Embedding {len(chunks)} chunk(s) from {path.name} using '{strategy}' strategy...")
-        vectors = Embedder(settings.gemini_api_key).embed_documents([c.text for c in chunks])
+        vectors = Embedder(settings.gemini_api_key).embed_documents(
+            [c.text for c in chunks], progress=print_progress if len(chunks) > EMBEDDING_BATCH_SIZE else None
+        )
 
         # 4. Write in one transaction.
         rows = [

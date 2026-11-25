@@ -133,3 +133,11 @@ def test_request_timeout_is_retried_then_reported():
     with pytest.raises(EmbeddingError, match=r"failed after 4 attempts \(ReadTimeout\)"):
         emb.embed_query("q")
     assert len(models.calls) == 4
+
+
+def test_progress_is_reported_after_each_batch(monkeypatch):
+    monkeypatch.setattr(embeddings, "EMBEDDING_BATCH_SIZE", 2)
+    emb, _ = make_embedder([])
+    seen = []
+    emb.embed_documents(["a", "b", "c", "d", "e"], progress=lambda done, total: seen.append((done, total)))
+    assert seen == [(2, 5), (4, 5), (5, 5)]

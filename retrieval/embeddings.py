@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import time
-from typing import Sequence
+from typing import Callable, Sequence
 
 from retrieval.config import EMBEDDING_BATCH_SIZE, EMBEDDING_DIM, EMBEDDING_MODEL
 from retrieval.errors import EmbeddingError
@@ -35,11 +35,19 @@ class Embedder:
         self.model = model
         self.dim = dim
 
-    def embed_documents(self, texts: Sequence[str]) -> list[list[float]]:
-        """Embed passages for storage (task type RETRIEVAL_DOCUMENT), in order."""
+    def embed_documents(
+        self, texts: Sequence[str], progress: Callable[[int, int], None] | None = None
+    ) -> list[list[float]]:
+        """Embed passages for storage (task type RETRIEVAL_DOCUMENT), in order.
+
+        Texts are sent in batches of EMBEDDING_BATCH_SIZE; ``progress(done, total)``
+        is called after each batch.
+        """
         vectors: list[list[float]] = []
         for start in range(0, len(texts), EMBEDDING_BATCH_SIZE):
             vectors.extend(self._embed(texts[start:start + EMBEDDING_BATCH_SIZE], "RETRIEVAL_DOCUMENT"))
+            if progress:
+                progress(len(vectors), len(texts))
         return vectors
 
     def embed_query(self, text: str) -> list[float]:

@@ -90,10 +90,12 @@ class FakeEmbedder:
     def __call__(self, api_key):  # used as the Embedder class: Embedder(api_key)
         return self
 
-    def embed_documents(self, texts):
+    def embed_documents(self, texts, progress=None):
         if self.fail_with:
             raise self.fail_with
         self.document_calls.append(list(texts))
+        if progress:
+            progress(len(texts), len(texts))
         return [fake_vector(t, self.dim) for t in texts]
 
     def embed_query(self, text):

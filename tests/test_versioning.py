@@ -121,13 +121,24 @@ def test_no_transaction_is_held_open_while_embedding(tmp_path, db, fake_embedder
     seen = []
     original = fake_embedder.embed_documents
 
-    def embed_and_inspect(texts):
+    def embed_and_inspect(texts, progress=None):
         seen.extend(rows(db, "SELECT state FROM pg_stat_activity WHERE datname = current_database() "
                              "AND pid <> pg_backend_pid()"))
-        return original(texts)
+        return original(texts, progress)
 
     monkeypatch.setattr(fake_embedder, "embed_documents", embed_and_inspect)
     path = make_docx(tmp_path / "guide.docx", [PASSWORD_TEXT])
     assert index(path, "paragraph", tmp_path) == 0
     assert seen, "the indexing connection should be visible"
     assert ("idle in transaction",) not in seen
+
+
+def test_progress_is_printed_only_for_multi_batch_documents(tmp_path, db, fake_embedder, capsys):
+    sentence = "This paragraph is long enough to be its own chunk number {}."
+    small = make_docx(tmp_path / "small.docx", [sentence.format(i) for i in range(3)])
+    assert index(small, "paragraph", tmp_path) == 0
+    assert "Embedded" not in capsys.readouterr().out
+
+    large = make_docx(tmp_path / "large.docx", [sentence.format(i) for i in range(101)])
+    assert index(large, "paragraph", tmp_path) == 0
+    assert "Embedded 101/101 chunk(s)..." in capsys.readouterr().out
