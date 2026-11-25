@@ -151,36 +151,121 @@ Real output from a fresh clone and an empty database, running the commands below
 
 **1. Search before anything is indexed:**
 
-<!-- OUTPUT:empty -->
+```text
+$ python search.py --query "I forgot my credentials"
+No documents are indexed yet. Run index_documents.py first, e.g.:
+  python index_documents.py --file ./docs/support-guide.pdf --strategy paragraph
+```
 
 **2. Index the PDF with the paragraph strategy:**
 
-<!-- OUTPUT:index-pdf -->
+```text
+$ python index_documents.py --file ./docs/support-guide.pdf --strategy paragraph
+Embedding 3 chunk(s) from support-guide.pdf using 'paragraph' strategy...
+Indexed support-guide.pdf (docs/support-guide.pdf): 3 chunk(s) committed, strategy 'paragraph'.
+```
 
 **3. Search by meaning.** The query shares no keywords with the password-recovery passage, which still
 ranks first:
 
-<!-- OUTPUT:search-credentials -->
+```text
+$ python search.py --query "I forgot my credentials"
+Top 3 result(s) for "I forgot my credentials":
+
+#1  similarity 0.6863  |  support-guide.pdf, page 1  |  strategy=paragraph  chunk=0  id=1
+    Acme Cloud Customer Support Guide Password Recovery If you cannot sign in because you no longer
+    remember your password, open the sign-in page and select the Forgot password link below the
+    login form. Enter the email address registered to your account and we will send a reset link
+    that stays valid for thirty minutes. Follow the link, choose a new password of at least twelve
+    characters, and sign in again. If the reset email does not arrive within five minutes, check
+    your spam folder before contacting support.
+
+#2  similarity 0.5885  |  support-guide.pdf, page 1  |  strategy=paragraph  chunk=1  id=2
+    Invoices and Billing History Every invoice we issue is stored in the Billing section of your
+    account dashboard. Open Settings, choose Billing, and select Invoice history to see a list of
+    all past statements ordered by month. Each statement can be downloaded as a PDF for your
+    accounting team. Invoices are generated on the first business day of each month and are also
+    emailed to the billing contact on file.
+
+#3  similarity 0.5492  |  support-guide.pdf, page 1  |  strategy=paragraph  chunk=2  id=3
+    Cancelling Your Subscription You can end your plan at any time without calling us. Go to
+    Settings, select Subscription, and click Cancel plan. Your workspace remains fully available
+    until the end of the current billing period, after which it switches to read-only mode. We keep
+    your data for ninety days after cancellation, so you can export it or reactivate the plan
+    without losing anything.
+```
 
 **4. Index more documents and strategies:**
 
-<!-- OUTPUT:index-more -->
+```text
+$ python index_documents.py --file ./docs/billing-faq.docx --strategy sentence
+Embedding 3 chunk(s) from billing-faq.docx using 'sentence' strategy...
+Indexed billing-faq.docx (docs/billing-faq.docx): 3 chunk(s) committed, strategy 'sentence'.
+
+$ python index_documents.py --file ./docs/support-guide.pdf --strategy fixed
+Embedding 3 chunk(s) from support-guide.pdf using 'fixed' strategy...
+Indexed support-guide.pdf (docs/support-guide.pdf): 3 chunk(s) committed, strategy 'fixed'.
+```
 
 **5. Search only the sentence-strategy chunks:**
 
-<!-- OUTPUT:search-sentence -->
+```text
+$ python search.py --query "my card was declined, what now?" --strategy sentence --top-k 2
+Top 2 result(s) for "my card was declined, what now?":
+
+#1  similarity 0.6380  |  billing-faq.docx  |  strategy=sentence  chunk=1  id=5
+    When a card payment fails we retry it automatically three times over the following week, and
+    each retry is announced by email to the billing contact so that someone on your team has the
+    chance to update the card details, confirm that the bank has not blocked the charge, or switch
+    to a bank transfer before the final attempt, because after the third failed attempt the
+    workspace is moved to read-only mode until the outstanding balance is paid in full and the
+    account is reactivated by our billing team, which usually happens within one business day of the
+    payment arriving. Can I get invoices with my company's VAT number? Yes.
+
+#2  similarity 0.6085  |  billing-faq.docx  |  strategy=sentence  chunk=0  id=4
+    Acme Cloud Billing FAQ Which payment methods do you accept? We accept major credit cards, e.g.
+    Visa, Mastercard and American Express, as well as bank transfers for annual plans. Payments are
+    processed in U.S. dollars by default. Customers in the EU can switch the billing currency to
+    euros in Settings. How do refunds work? If you cancel within fourteen days of a new annual
+    subscription, you receive a full refund. After that period, unused months are not refunded, but
+    your plan stays active until the end of the term. Refunds are returned to the original payment
+    method within five to ten business days. What happens when a payment fails?
+```
 
 **6. Empty results:** filters that match nothing, and an off-topic query with a similarity threshold:
 
-<!-- OUTPUT:empty-results -->
+```text
+$ python search.py --query "login issue" --filename does-not-exist.pdf
+No indexed chunks match the given filters. Check --strategy / --filename.
+
+$ python search.py --query "What is the capital of France?" --min-score 0.6
+No relevant passages found for this query (min score 0.6).
+```
 
 **7. Index the same file again.** It is skipped without calling Gemini:
 
-<!-- OUTPUT:already-indexed -->
+```text
+$ python index_documents.py --file ./docs/support-guide.pdf --strategy paragraph
+Already indexed: support-guide.pdf (docs/support-guide.pdf) with strategy 'paragraph'. Nothing to do.
+```
 
 **8. The rows in the database:**
 
-<!-- OUTPUT:rows -->
+```text
+$ docker compose exec db psql -U jeen -d jeen_rag -c "SELECT id, filename, split_strategy AS strategy, chunk_index AS idx, page_number AS page, left(chunk_text, 48) AS chunk_text, vector_dims(embedding) AS dims, to_char(created_at, 'YYYY-MM-DD HH24:MI') AS created_at FROM document_chunks ORDER BY id;"
+ id |     filename      | strategy  | idx | page |                    chunk_text                    | dims |    created_at    
+----+-------------------+-----------+-----+------+--------------------------------------------------+------+------------------
+  1 | support-guide.pdf | paragraph |   0 |    1 | Acme Cloud Customer Support Guide Password Recov |  768 | 2026-11-25 19:06
+  2 | support-guide.pdf | paragraph |   1 |    1 | Invoices and Billing History Every invoice we is |  768 | 2026-11-25 19:06
+  3 | support-guide.pdf | paragraph |   2 |    1 | Cancelling Your Subscription You can end your pl |  768 | 2026-11-25 19:06
+  4 | billing-faq.docx  | sentence  |   0 |      | Acme Cloud Billing FAQ Which payment methods do  |  768 | 2026-11-25 19:06
+  5 | billing-faq.docx  | sentence  |   1 |      | When a card payment fails we retry it automatica |  768 | 2026-11-25 19:06
+  6 | billing-faq.docx  | sentence  |   2 |      | Add your company name, address and VAT number un |  768 | 2026-11-25 19:06
+  7 | support-guide.pdf | fixed     |   0 |    1 | Acme Cloud Customer Support Guide Password Recov |  768 | 2026-11-25 19:06
+  8 | support-guide.pdf | fixed     |   1 |    1 | section of your account dashboard. Open Settings |  768 | 2026-11-25 19:06
+  9 | support-guide.pdf | fixed     |   2 |    1 | We keep your data for ninety days after cancella |  768 | 2026-11-25 19:06
+(9 rows)
+```
 
 Live runs of every error case, with real exit codes, are in
 [`examples/error-handling.txt`](examples/error-handling.txt).
