@@ -49,9 +49,14 @@ class SearchHit:
 
 
 def connect(postgres_url: str) -> psycopg.Connection:
-    """Open a connection, create the schema if needed, and register pgvector."""
+    """Open a connection, create the schema if needed, and register pgvector.
+
+    The connection is in autocommit mode: reads finish immediately, so no
+    transaction stays open (idle in transaction) while Gemini is called, and
+    every ``conn.transaction()`` block is a real top-level transaction.
+    """
     try:
-        conn = psycopg.connect(postgres_url, connect_timeout=5)
+        conn = psycopg.connect(postgres_url, connect_timeout=5, autocommit=True)
     except psycopg.OperationalError as exc:
         raise DatabaseError(_describe_connect_error(exc)) from exc
     except psycopg.Error as exc:  # e.g. malformed URL; its message may echo the URL

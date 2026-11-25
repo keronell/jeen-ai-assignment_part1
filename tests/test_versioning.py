@@ -113,3 +113,21 @@ def test_source_id_outside_root_is_absolute_posix(tmp_path):
     outside.write_bytes(b"%PDF")
     sid = compute_source_id(outside, tmp_path / "repo")
     assert sid == outside.resolve().as_posix() and "\\" not in sid
+
+
+def test_no_transaction_is_held_open_while_embedding(tmp_path, db, fake_embedder, monkeypatch):
+    # Hosted PostgreSQL often kills sessions that sit "idle in transaction";
+    # indexing must not hold one open during the (slow) Gemini call.
+    seen = []
+    original = fake_embedder.embed_documents
+
+    def embed_and_inspect(texts):
+        seen.extend(rows(db, "SELECT state FROM pg_stat_activity WHERE datname = current_database() "
+                             "AND pid <> pg_backend_pid()"))
+        return original(texts)
+
+    monkeypatch.setattr(fake_embedder, "embed_documents", embed_and_inspect)
+    path = make_docx(tmp_path / "guide.docx", [PASSWORD_TEXT])
+    assert index(path, "paragraph", tmp_path) == 0
+    assert seen, "the indexing connection should be visible"
+    assert ("idle in transaction",) not in seen
