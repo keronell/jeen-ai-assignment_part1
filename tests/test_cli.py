@@ -82,3 +82,18 @@ def test_source_state_query_failure_is_a_database_error():
 
     with pytest.raises(DatabaseError, match="indexed state"):
         source_state(BrokenConn(), "docs/a.pdf")
+
+
+def test_output_is_utf8_even_when_the_stream_is_cp1252(monkeypatch):
+    import io
+    import sys
+
+    from retrieval.cli import use_utf8_output
+
+    buffer = io.BytesIO()
+    stream = io.TextIOWrapper(buffer, encoding="cp1252")  # Windows redirected output before 3.15
+    monkeypatch.setattr(sys, "stdout", stream)
+    use_utf8_output()
+    print("שלום “quotes”")
+    stream.flush()
+    assert buffer.getvalue().decode("utf-8").rstrip("\r\n") == "שלום “quotes”"

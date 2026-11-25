@@ -12,6 +12,20 @@ EXIT_UNEXPECTED = 1
 EXIT_INTERRUPTED = 130  # conventional exit code for Ctrl+C
 
 
+def use_utf8_output() -> None:
+    """Write stdout and stderr as UTF-8.
+
+    Before Python 3.15, Windows encodes redirected output (``> out.txt``, pipes)
+    with the locale code page, such as cp1252, which cannot encode Hebrew or
+    curly quotes and raises UnicodeEncodeError.
+    """
+    for stream in (sys.stdout, sys.stderr):
+        try:
+            stream.reconfigure(encoding="utf-8")
+        except (AttributeError, ValueError, OSError):  # replaced or already-used streams
+            pass
+
+
 def run_cli(action: Callable[[], None]) -> int:
     """Run ``action`` and turn every failure into one line on stderr and an exit code.
 

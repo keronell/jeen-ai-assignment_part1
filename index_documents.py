@@ -12,7 +12,7 @@ import sys
 from pathlib import Path
 
 from retrieval.chunking import STRATEGIES, chunk_blocks
-from retrieval.cli import run_cli
+from retrieval.cli import run_cli, use_utf8_output
 from retrieval.config import EMBEDDING_BATCH_SIZE, PROJECT_ROOT, STRATEGY_NAMES, load_settings
 from retrieval.db import ChunkRow, connect, source_state, write_document
 from retrieval.embeddings import Embedder
@@ -107,6 +107,7 @@ def run(args: argparse.Namespace) -> None:
 
 def main(argv: list[str] | None = None) -> int:
     """Parse arguments, run, and return the process exit code (see retrieval/errors.py)."""
+    use_utf8_output()
     args = parse_args(argv)
     return run_cli(lambda: run(args))
 

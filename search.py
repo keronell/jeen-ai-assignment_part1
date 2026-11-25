@@ -11,7 +11,7 @@ import math
 import sys
 import textwrap
 
-from retrieval.cli import run_cli
+from retrieval.cli import run_cli, use_utf8_output
 from retrieval.config import STRATEGY_NAMES, load_settings
 from retrieval.db import connect, count_chunks, search
 from retrieval.embeddings import Embedder
@@ -83,6 +83,7 @@ def run(args: argparse.Namespace) -> None:
 
 def main(argv: list[str] | None = None) -> int:
     """Parse arguments, run, and return the process exit code (see retrieval/errors.py)."""
+    use_utf8_output()
     args = parse_args(argv)
     return run_cli(lambda: run(args))
 
