@@ -12,7 +12,7 @@ import sys
 from pathlib import Path
 
 from retrieval.chunking import STRATEGIES, chunk_blocks
-from retrieval.config import PROJECT_ROOT, load_settings
+from retrieval.config import PROJECT_ROOT, STRATEGY_NAMES, load_settings
 from retrieval.db import ChunkRow, connect, source_state, write_document
 from retrieval.embeddings import Embedder
 from retrieval.errors import AppError
@@ -40,7 +40,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(description="Index a PDF or DOCX file for semantic search.")
     parser.add_argument("--file", required=True, type=Path, help="Path to a .pdf or .docx file")
     parser.add_argument(
-        "--strategy", required=True, choices=sorted(STRATEGIES), help="Chunking strategy"
+        "--strategy", required=True, choices=STRATEGY_NAMES, help="Chunking strategy"
     )
     parser.add_argument(
         "--source-root",

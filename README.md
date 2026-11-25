@@ -1,2 +1,447 @@
-# jeen-ai-assignment
-Jeen AI Solution home assignment
+# Jeen AI Solution: Document Indexing & Retrieval (Part 1)
+
+A Python module that indexes PDF and DOCX files for semantic search. It extracts clean text, splits it
+into chunks with one of three strategies, embeds each chunk with Google's `gemini-embedding-001`, and
+stores the chunks in PostgreSQL with `pgvector`. A second command finds the passages closest in meaning
+to a natural-language query.
+
+```bash
+python index_documents.py --file ./docs/support-guide.pdf --strategy paragraph
+python search.py --query "I forgot my credentials"
+```
+
+## Contents
+
+- [How it works](#how-it-works)
+- [Requirements](#requirements)
+- [Installation](#installation)
+- [Environment variables](#environment-variables)
+- [Usage](#usage)
+- [Example run](#example-run)
+- [Chunking strategies](#chunking-strategies)
+- [Database schema](#database-schema)
+- [Re-indexing and versions](#re-indexing-and-versions)
+- [Error handling and exit codes](#error-handling-and-exit-codes)
+- [Retrieval quality](#retrieval-quality)
+- [Design decisions](#design-decisions)
+- [Tests](#tests)
+- [Project structure](#project-structure)
+
+## How it works
+
+```
+index_documents.py
+  file ─▶ validate ─▶ extract text ─▶ clean ─▶ chunk ─▶ cap at 1,500 chars
+        ─▶ connect to PostgreSQL + version check ─▶ embed (Gemini, RETRIEVAL_DOCUMENT)
+        ─▶ write all chunks in one transaction
+
+search.py
+  query ─▶ connect + check there is something to search ─▶ embed (Gemini, RETRIEVAL_QUERY)
+        ─▶ ORDER BY embedding <=> query (cosine distance) ─▶ ranked passages
+```
+
+The database is checked **before** any Gemini call, so a database problem or an already-indexed
+file never spends API quota.
+
+## Requirements
+
+- **Python 3.10+** (tested on 3.15.2)
+- **Docker** with Docker Compose, to run PostgreSQL with pgvector. Any other PostgreSQL server
+  with the `vector` extension available also works; see [`POSTGRES_URL`](#environment-variables).
+- A **Gemini API key** from [Google AI Studio](https://aistudio.google.com/apikey)
+
+## Installation
+
+**macOS / Linux**
+
+```bash
+git clone https://github.com/keronell/jeen-ai-assignment.git
+cd jeen-ai-assignment
+python3 -m venv .venv
+source .venv/bin/activate
+python -m pip install -r requirements.txt
+cp .env.example .env
+# Edit .env: set GEMINI_API_KEY, and choose a POSTGRES_PASSWORD (use it in POSTGRES_URL too).
+docker compose up -d --wait
+```
+
+**Windows (PowerShell)**
+
+```powershell
+git clone https://github.com/keronell/jeen-ai-assignment.git
+cd jeen-ai-assignment
+py -m venv .venv
+.venv\Scripts\Activate.ps1
+python -m pip install -r requirements.txt
+Copy-Item .env.example .env
+# Edit .env: set GEMINI_API_KEY, and choose a POSTGRES_PASSWORD (use it in POSTGRES_URL too).
+docker compose up -d --wait
+```
+
+`docker compose up -d --wait` starts PostgreSQL 17 with pgvector on `127.0.0.1:5432` and waits until
+it is healthy. Data is kept in a named Docker volume, so it survives restarts. Stop the database with
+`docker compose stop`. Delete it and its data with `docker compose down -v`.
+
+The scripts create the `vector` extension and the `document_chunks` table themselves on first
+connection, so no manual SQL step is needed. `sql/init.sql` contains the same schema for reference.
+
+## Environment variables
+
+All configuration comes from `.env` in the project root (see `.env.example`). Real environment
+variables take precedence over `.env`. Secrets are never printed: error messages describe the
+problem without echoing the key or the connection string.
+
+| Variable | Used by | Description |
+|---|---|---|
+| `GEMINI_API_KEY` | Python scripts | Gemini API key for `gemini-embedding-001` |
+| `POSTGRES_URL` | Python scripts | PostgreSQL connection string, e.g. `postgresql://jeen:<password>@127.0.0.1:5432/jeen_rag` |
+| `POSTGRES_USER` | Docker Compose | Database user created on first start |
+| `POSTGRES_PASSWORD` | Docker Compose | Password for that user |
+| `POSTGRES_DB` | Docker Compose | Database created on first start |
+| `POSTGRES_PORT` | Docker Compose | Host port, default `5432` (change it if 5432 is in use, and update `POSTGRES_URL`) |
+
+The `POSTGRES_*` variables only configure the bundled Compose database. To use your own PostgreSQL,
+set `POSTGRES_URL` to point at it; the server needs the `vector` extension available.
+
+## Usage
+
+### Index a document
+
+```
+python index_documents.py --file FILE --strategy {fixed,sentence,paragraph} [--source-root DIR]
+```
+
+| Option | Description |
+|---|---|
+| `--file` | Path to a `.pdf` or `.docx` file (case-insensitive extension) |
+| `--strategy` | `fixed`, `sentence`, or `paragraph`; see [Chunking strategies](#chunking-strategies) |
+| `--source-root` | Folder used to derive the document's stable ID. Default: the repository root. Use one source root per database; see [Re-indexing and versions](#re-indexing-and-versions). |
+
+### Search
+
+```
+python search.py --query TEXT [--top-k N] [--min-score S] [--strategy NAME] [--filename NAME]
+```
+
+| Option | Description |
+|---|---|
+| `--query` | Natural-language query (must not be blank) |
+| `--top-k` | Number of passages to return, a positive integer. Default `3`. |
+| `--min-score` | Optional. Only return passages with cosine similarity ≥ `S`. Without it, the nearest passages are always returned. |
+| `--strategy` | Optional. Only search chunks made with this strategy. |
+| `--filename` | Optional. Only search chunks from this file name, e.g. `billing-faq.docx`. |
+
+Each result shows its rank, cosine similarity (1 = identical meaning), file name, page (for PDFs),
+strategy, chunk position, row ID, and the passage text.
+
+### Sample documents
+
+`docs/` contains two small documents for trying the system:
+
+- `support-guide.pdf`: password recovery, invoices, and cancellation
+- `billing-faq.docx`: payment methods, refunds, failed payments, and VAT invoices
+
+They are generated by `python scripts/make_sample_docs.py`, which requires `requirements-dev.txt`. The
+script skips existing files unless `--force` is given, because regenerated files have new bytes
+and would be indexed as new versions.
+
+## Example run
+
+Real output from a fresh clone and an empty database, running the commands below in order.
+
+**1. Search before anything is indexed:**
+
+```text
+$ python search.py --query "I forgot my credentials"
+No documents are indexed yet. Run index_documents.py first, e.g.:
+  python index_documents.py --file ./docs/support-guide.pdf --strategy paragraph
+```
+
+**2. Index the PDF with the paragraph strategy:**
+
+```text
+$ python index_documents.py --file ./docs/support-guide.pdf --strategy paragraph
+Embedding 3 chunk(s) from support-guide.pdf using 'paragraph' strategy...
+Indexed support-guide.pdf (docs/support-guide.pdf): 3 chunk(s) committed, strategy 'paragraph'.
+```
+
+**3. Search by meaning.** The query shares no keywords with the password-recovery passage, which still
+ranks first:
+
+```text
+$ python search.py --query "I forgot my credentials"
+Top 3 result(s) for "I forgot my credentials":
+
+#1  similarity 0.6863  |  support-guide.pdf, page 1  |  strategy=paragraph  chunk=0  id=1
+    Acme Cloud Customer Support Guide Password Recovery If you cannot sign in because you no longer
+    remember your password, open the sign-in page and select the Forgot password link below the
+    login form. Enter the email address registered to your account and we will send a reset link
+    that stays valid for thirty minutes. Follow the link, choose a new password of at least twelve
+    characters, and sign in again. If the reset email does not arrive within five minutes, check
+    your spam folder before contacting support.
+
+#2  similarity 0.5885  |  support-guide.pdf, page 1  |  strategy=paragraph  chunk=1  id=2
+    Invoices and Billing History Every invoice we issue is stored in the Billing section of your
+    account dashboard. Open Settings, choose Billing, and select Invoice history to see a list of
+    all past statements ordered by month. Each statement can be downloaded as a PDF for your
+    accounting team. Invoices are generated on the first business day of each month and are also
+    emailed to the billing contact on file.
+
+#3  similarity 0.5492  |  support-guide.pdf, page 1  |  strategy=paragraph  chunk=2  id=3
+    Cancelling Your Subscription You can end your plan at any time without calling us. Go to
+    Settings, select Subscription, and click Cancel plan. Your workspace remains fully available
+    until the end of the current billing period, after which it switches to read-only mode. We keep
+    your data for ninety days after cancellation, so you can export it or reactivate the plan
+    without losing anything.
+```
+
+**4. Index more documents and strategies:**
+
+```text
+$ python index_documents.py --file ./docs/billing-faq.docx --strategy sentence
+Embedding 3 chunk(s) from billing-faq.docx using 'sentence' strategy...
+Indexed billing-faq.docx (docs/billing-faq.docx): 3 chunk(s) committed, strategy 'sentence'.
+
+$ python index_documents.py --file ./docs/support-guide.pdf --strategy fixed
+Embedding 3 chunk(s) from support-guide.pdf using 'fixed' strategy...
+Indexed support-guide.pdf (docs/support-guide.pdf): 3 chunk(s) committed, strategy 'fixed'.
+```
+
+**5. Search only the sentence-strategy chunks:**
+
+```text
+$ python search.py --query "my card was declined, what now?" --strategy sentence --top-k 2
+Top 2 result(s) for "my card was declined, what now?":
+
+#1  similarity 0.6380  |  billing-faq.docx  |  strategy=sentence  chunk=1  id=5
+    When a card payment fails we retry it automatically three times over the following week, and
+    each retry is announced by email to the billing contact so that someone on your team has the
+    chance to update the card details, confirm that the bank has not blocked the charge, or switch
+    to a bank transfer before the final attempt, because after the third failed attempt the
+    workspace is moved to read-only mode until the outstanding balance is paid in full and the
+    account is reactivated by our billing team, which usually happens within one business day of the
+    payment arriving. Can I get invoices with my company's VAT number? Yes.
+
+#2  similarity 0.6085  |  billing-faq.docx  |  strategy=sentence  chunk=0  id=4
+    Acme Cloud Billing FAQ Which payment methods do you accept? We accept major credit cards, e.g.
+    Visa, Mastercard and American Express, as well as bank transfers for annual plans. Payments are
+    processed in U.S. dollars by default. Customers in the EU can switch the billing currency to
+    euros in Settings. How do refunds work? If you cancel within fourteen days of a new annual
+    subscription, you receive a full refund. After that period, unused months are not refunded, but
+    your plan stays active until the end of the term. Refunds are returned to the original payment
+    method within five to ten business days. What happens when a payment fails?
+```
+
+**6. Empty results:** filters that match nothing, and an off-topic query with a similarity threshold:
+
+```text
+$ python search.py --query "login issue" --filename does-not-exist.pdf
+No indexed chunks match the given filters. Check --strategy / --filename.
+
+$ python search.py --query "What is the capital of France?" --min-score 0.6
+No relevant passages found for this query (min score 0.6).
+```
+
+**7. Index the same file again.** It is skipped without calling Gemini:
+
+```text
+$ python index_documents.py --file ./docs/support-guide.pdf --strategy paragraph
+Already indexed: support-guide.pdf (docs/support-guide.pdf) with strategy 'paragraph'. Nothing to do.
+```
+
+**8. The rows in the database:**
+
+```text
+$ docker compose exec db psql -U jeen -d jeen_rag -c "SELECT id, filename, split_strategy AS strategy, chunk_index AS idx, page_number AS page, left(chunk_text, 48) AS chunk_text, vector_dims(embedding) AS dims, to_char(created_at, 'YYYY-MM-DD HH24:MI') AS created_at FROM document_chunks ORDER BY id;"
+ id |     filename      | strategy  | idx | page |                    chunk_text                    | dims |    created_at    
+----+-------------------+-----------+-----+------+--------------------------------------------------+------+------------------
+  1 | support-guide.pdf | paragraph |   0 |    1 | Acme Cloud Customer Support Guide Password Recov |  768 | 2026-11-25 19:06
+  2 | support-guide.pdf | paragraph |   1 |    1 | Invoices and Billing History Every invoice we is |  768 | 2026-11-25 19:06
+  3 | support-guide.pdf | paragraph |   2 |    1 | Cancelling Your Subscription You can end your pl |  768 | 2026-11-25 19:06
+  4 | billing-faq.docx  | sentence  |   0 |      | Acme Cloud Billing FAQ Which payment methods do  |  768 | 2026-11-25 19:06
+  5 | billing-faq.docx  | sentence  |   1 |      | When a card payment fails we retry it automatica |  768 | 2026-11-25 19:06
+  6 | billing-faq.docx  | sentence  |   2 |      | Add your company name, address and VAT number un |  768 | 2026-11-25 19:06
+  7 | support-guide.pdf | fixed     |   0 |    1 | Acme Cloud Customer Support Guide Password Recov |  768 | 2026-11-25 19:06
+  8 | support-guide.pdf | fixed     |   1 |    1 | section of your account dashboard. Open Settings |  768 | 2026-11-25 19:06
+  9 | support-guide.pdf | fixed     |   2 |    1 | We keep your data for ninety days after cancella |  768 | 2026-11-25 19:06
+(9 rows)
+```
+
+Live runs of every error case, with real exit codes, are in
+[`examples/error-handling.txt`](examples/error-handling.txt).
+
+## Chunking strategies
+
+All strategies keep source order. After chunking, any passage longer than **1,500 characters** is
+split further, preferring a whitespace boundary. Text with no whitespace, such as a long URL, is cut
+at exactly 1,500 characters. The cap keeps passages short for retrieval. Exact token usage depends
+on the text; the model's input limit is 2,048 tokens.
+
+| Strategy | Rule | Good for |
+|---|---|---|
+| `fixed` | Windows of **120 words** with **20 words of overlap** (step 100), counted across the whole document. The final partial window is kept, and no extra window is created when the previous one already reached the end. | Uniform chunk sizes; text without clear structure |
+| `sentence` | Whole sentences grouped up to **120 words**. Punctuation stays with its sentence. Known abbreviations (`e.g.`, `Dr.`, `etc.`, …) and initials (`U.S.`, `J.`) do not end a sentence. A final sentence without punctuation is kept. A single sentence longer than 120 words becomes its own chunk. | Answers that span a few sentences, without cutting mid-sentence |
+| `paragraph` | One chunk per paragraph. Headings and paragraphs under **8 words** are attached to the next paragraph, so a heading always stays with its section. | Structured documents such as FAQs and guides |
+
+**PDF paragraphs.** `pypdf` returns one line per visual line, usually without blank lines between
+paragraphs, so paragraphs are rebuilt with these rules:
+- Lines are joined unless a line ends with terminal punctuation, is noticeably shorter than the
+  page's longest line, and the next line starts with a capital letter or digit.
+- Words hyphenated across a line break are rejoined.
+- A paragraph that continues onto the next page is joined across the page break.
+
+**DOCX headings** are detected from the `Title` and `Heading` paragraph styles.
+
+**Cleaning** applies Unicode NFKC normalization, which turns ligatures like `ﬁ` into `fi`. It removes
+NUL and control characters, which PostgreSQL text columns reject, and collapses whitespace.
+
+**Known limitation:** the sentence splitter never ends a sentence directly after an initialism, so
+"…made in the U.S. Next we…" stays one sentence. This is the trade-off for not splitting
+"U.S. dollars".
+
+## Database schema
+
+One row per chunk, in the `document_chunks` table:
+
+| Column | Type | Description |
+|---|---|---|
+| `id` | `bigint` identity, primary key | Row identifier shown in search results |
+| `chunk_text` | `text` | The passage |
+| `embedding` | `vector(768)` | Gemini embedding |
+| `filename` | `text` | Source file name, for display and `--filename` |
+| `split_strategy` | `text` | `fixed`, `sentence`, or `paragraph` |
+| `created_at` | `timestamptz`, default `now()` | When the chunk was indexed |
+| `source_id` | `text` | Stable document identity; see below |
+| `content_hash` | `text` | SHA-256 of the file bytes |
+| `chunk_index` | `integer` | Zero-based position within the document |
+| `page_number` | `integer`, nullable | PDF page where the chunk starts; empty for DOCX |
+
+All columns except `page_number` are `NOT NULL`. There is a unique constraint on
+`(source_id, split_strategy, chunk_index)` and an index on `source_id`.
+
+## Re-indexing and versions
+
+A document is identified by its **`source_id`**: its path relative to the source root, written with
+forward slashes, such as `docs/support-guide.pdf`. The default root is the repository root, taken
+from the location of `index_documents.py`, so the same file gets the same ID from any working
+directory. A file outside the root uses its absolute path. Two files with the same name in
+different folders, such as `customer-a/guide.pdf` and `customer-b/guide.pdf`, are separate
+documents.
+
+Each source has exactly one current version, identified by its content hash:
+
+| Situation | What happens |
+|---|---|
+| Same file, same strategy already indexed | Skipped: "Already indexed". No Gemini calls. |
+| Same file, new strategy | The new strategy's chunks are added; strategies coexist for comparison. |
+| File changed (new hash) | All rows of the old version, **for every strategy**, are deleted and the new chunks inserted in the same transaction. Search never returns passages from an old version. Re-index other strategies if needed. |
+
+Every document is written in a **single transaction**. If any step fails, nothing changes and the
+previous version stays searchable.
+
+**Use one source root per database.** Relative IDs are only unique within one root. If two different
+roots share a database, `/project-a/docs/guide.pdf` and `/project-b/docs/guide.pdf` both become
+`docs/guide.pdf`, and indexing one would replace the other.
+
+## Error handling and exit codes
+
+| Exit code | Meaning | Examples |
+|---|---|---|
+| `0` | Success | Indexed; already indexed; search results; no results |
+| `1` | Unexpected error | |
+| `2` | Invalid arguments | Unknown strategy, blank query, `--top-k 0` |
+| `3` | Configuration error | `GEMINI_API_KEY` or `POSTGRES_URL` missing |
+| `4` | Input file error | File not found, unsupported type, corrupt or password-protected file |
+| `5` | No extractable text | Scanned or image-only PDF, empty DOCX |
+| `6` | Embedding failure | Invalid API key, quota exhausted, Gemini unavailable after retries |
+| `7` | Database failure | PostgreSQL unreachable, wrong credentials, write failed (rolled back) |
+
+Required cases from the assignment:
+
+- **Missing file / unsupported file type**: checked first, before reading the file (exit 4).
+- **Document with no text**: reported with a hint that it may be scanned (exit 5).
+- **Embedding failure**: rate limits (429), server errors (5xx), and network errors are retried up to
+  4 times with exponential backoff. Other errors fail immediately with a clear message (exit 6), and
+  nothing is written.
+- **Database connection failure**: detected before any Gemini call (exit 7). The message never
+  contains the connection string.
+- **Empty search results**: each case prints a clear message and exits 0:
+  - an empty table, with indexing instructions
+  - filters that match no rows
+  - a `--min-score` that no passage reaches
+
+## Retrieval quality
+
+Measured over the two sample documents with the paragraph strategy. The queries are paraphrases that
+share few keywords with the passage they should find. Details:
+[`examples/retrieval-scores.md`](examples/retrieval-scores.md).
+
+| Query | Top result | Similarity |
+|---|---|---|
+| I forgot my credentials | Password Recovery ✅ | 0.686 |
+| login issue | Password Recovery ✅ | 0.629 |
+| Where can I find last month's invoice? | Invoices and Billing History ✅ | 0.768 |
+| How do I stop my plan? | Cancelling Your Subscription ✅ | 0.724 |
+| my card was declined, what now? | What happens when a payment fails? ✅ | 0.659 |
+| can I get my money back? | How do refunds work? ✅ | 0.683 |
+| *What is the capital of France?* (off-topic) | (irrelevant) | 0.514 |
+| *recipe for chocolate cake* (off-topic) | (irrelevant) | 0.498 |
+| *who won the football world cup* (off-topic) | (irrelevant) | 0.505 |
+
+On-topic queries score 0.63–0.77 and off-topic ones 0.50–0.51, so `--min-score 0.6` filters out
+the off-topic results on this corpus. The threshold is optional because scores depend on the
+documents. Re-measure it for a different corpus.
+
+## Design decisions
+
+- **768 dimensions.** `gemini-embedding-001` produces 3,072 dimensions by default. The project
+  requests 768 (`output_dimensionality`): storage is smaller, distance computation is faster, and
+  retrieval quality stays close to the full size. It also stays under pgvector's 2,000-dimension
+  limit for HNSW/IVFFlat indexes if one is added later. Cosine distance does not depend on vector
+  length, so the truncated vectors need no re-normalization.
+- **Task types.** Documents are embedded with `RETRIEVAL_DOCUMENT` and queries with
+  `RETRIEVAL_QUERY`, as Gemini recommends for asymmetric search.
+- **Exact search.** Results are ordered by `embedding <=> query` (cosine distance), with ties broken
+  by ID. Exact search is fast for a corpus of this size. An HNSW index would be the next step for
+  large collections.
+- **Batching.** Chunks are sent to Gemini in batches of up to 100 per request.
+- **Order of operations.** Every check that costs nothing runs before the paid API call: file
+  validation, extraction, chunking, the database connection, and the version check.
+
+## Tests
+
+```bash
+python -m pip install -r requirements-dev.txt
+python -m pytest
+```
+
+There are 89 tests:
+- unit tests for cleaning, PDF paragraph rebuilding, all three strategies, and the character cap
+- the Gemini client's retries and response checks, with a fake client
+- every error path in both CLIs
+- integration tests for versioning, rollback, and search, using a separate `jeen_rag_test`
+  database on the same server
+
+Gemini is never called from the tests. The integration tests skip automatically if PostgreSQL
+is not running.
+
+## Project structure
+
+```
+index_documents.py        CLI: index a PDF/DOCX file
+search.py                 CLI: semantic search
+retrieval/
+  config.py               settings from .env, model and size constants
+  extract.py              PDF/DOCX text extraction and input validation
+  clean.py                text normalization and PDF paragraph rebuilding
+  chunking.py             fixed / sentence / paragraph strategies and the 1,500-char cap
+  embeddings.py           Gemini embeddings: batching, retries, shape checks
+  db.py                   schema, versioned transactional writes, similarity search
+  errors.py               error types and exit codes
+docs/                     sample PDF and DOCX
+examples/                 captured output: milestone, error handling, retrieval scores
+scripts/make_sample_docs.py  generates the sample documents
+sql/init.sql              reference schema (the scripts create it automatically)
+tests/                    pytest suite
+docker-compose.yml        PostgreSQL 17 + pgvector
+```

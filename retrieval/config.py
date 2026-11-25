@@ -20,6 +20,9 @@ EMBEDDING_DIM = 768
 EMBEDDING_BATCH_SIZE = 100
 MAX_CHUNK_CHARS = 1500
 
+# Chunking strategies, in the order they are listed in --help.
+STRATEGY_NAMES = ("fixed", "sentence", "paragraph")
+
 
 @dataclass(frozen=True)
 class Settings:
