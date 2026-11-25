@@ -12,10 +12,10 @@ import sys
 from pathlib import Path
 
 from retrieval.chunking import STRATEGIES, chunk_blocks
-from retrieval.config import PROJECT_ROOT, STRATEGY_NAMES, load_settings
+from retrieval.cli import run_cli, use_utf8_output
+from retrieval.config import EMBEDDING_BATCH_SIZE, PROJECT_ROOT, STRATEGY_NAMES, load_settings
 from retrieval.db import ChunkRow, connect, source_state, write_document
 from retrieval.embeddings import Embedder
-from retrieval.errors import AppError
 from retrieval.extract import extract_blocks, validate_input_path
 
 
@@ -29,6 +29,7 @@ def compute_source_id(path: Path, source_root: Path) -> str:
 
 
 def sha256_of(path: Path) -> str:
+    """SHA-256 of the file's bytes, read in 1 MiB blocks; identifies a document version."""
     digest = hashlib.sha256()
     with path.open("rb") as fh:
         for block in iter(lambda: fh.read(1 << 20), b""):
@@ -36,7 +37,13 @@ def sha256_of(path: Path) -> str:
     return digest.hexdigest()
 
 
+def print_progress(done: int, total: int) -> None:
+    """Report embedding progress for documents that need several Gemini batches."""
+    print(f"  Embedded {done}/{total} chunk(s)...", flush=True)
+
+
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
+    """Parse the command line: --file, --strategy, and optional --source-root."""
     parser = argparse.ArgumentParser(description="Index a PDF or DOCX file for semantic search.")
     parser.add_argument("--file", required=True, type=Path, help="Path to a .pdf or .docx file")
     parser.add_argument(
@@ -53,6 +60,11 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
 
 
 def run(args: argparse.Namespace) -> None:
+    """Index one file: validate, extract, chunk, check the stored version, embed, and write.
+
+    Every free local check and the database check run before the paid Gemini call.
+    Failures are raised as AppError subclasses.
+    """
     path: Path = args.file
     strategy: str = args.strategy
 
@@ -76,7 +88,9 @@ def run(args: argparse.Namespace) -> None:
 
         # 3. Embed.
         print(f"Embedding {len(chunks)} chunk(s) from {path.name} using '{strategy}' strategy...")
-        vectors = Embedder(settings.gemini_api_key).embed_documents([c.text for c in chunks])
+        vectors = Embedder(settings.gemini_api_key).embed_documents(
+            [c.text for c in chunks], progress=print_progress if len(chunks) > EMBEDDING_BATCH_SIZE else None
+        )
 
         # 4. Write in one transaction.
         rows = [
@@ -98,13 +112,10 @@ def run(args: argparse.Namespace) -> None:
 
 
 def main(argv: list[str] | None = None) -> int:
+    """Parse arguments, run, and return the process exit code (see retrieval/errors.py)."""
+    use_utf8_output()
     args = parse_args(argv)
-    try:
-        run(args)
-    except AppError as exc:
-        print(f"Error: {exc}", file=sys.stderr)
-        return exc.exit_code
-    return 0
+    return run_cli(lambda: run(args))
 
 
 if __name__ == "__main__":

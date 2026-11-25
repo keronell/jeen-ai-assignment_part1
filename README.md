@@ -131,9 +131,13 @@ python search.py --query TEXT [--top-k N] [--min-score S] [--strategy NAME] [--f
 |---|---|
 | `--query` | Natural-language query (must not be blank) |
 | `--top-k` | Number of passages to return, a positive integer. Default `3`. |
-| `--min-score` | Optional. Only return passages with cosine similarity ≥ `S`. Without it, the nearest passages are always returned. |
+| `--min-score` | Optional. Only return passages with cosine similarity ≥ `S`, a number from `-1` to `1`. Without it, the nearest passages are always returned. |
 | `--strategy` | Optional. Only search chunks made with this strategy. |
 | `--filename` | Optional. Only search chunks from this file name, e.g. `billing-faq.docx`. |
+
+When a document is indexed with several strategies, the same passage exists more than once. Search
+skips a result whose words mostly (≥ 60%) repeat a higher-ranked result from the same document, so
+each passage is shown once, from the best-scoring strategy. Use `--strategy` to compare strategies.
 
 Each result shows its rank, cosine similarity (1 = identical meaning), file name, page (for PDFs),
 strategy, chunk position, row ID, and the passage text.
@@ -290,18 +294,30 @@ on the text; the model's input limit is 2,048 tokens.
 **PDF paragraphs.** `pypdf` returns one line per visual line, usually without blank lines between
 paragraphs, so paragraphs are rebuilt with these rules:
 - Lines are joined unless a line ends with terminal punctuation, is noticeably shorter than the
-  page's longest line, and the next line starts with a capital letter or digit.
+  page's longest line, and the next line starts a sentence: a capital letter, a digit, or a letter
+  from a script without letter case, such as Hebrew.
 - Words hyphenated across a line break are rejoined.
+- Running headers, footers, and page numbers are removed first. Only the top and bottom two lines
+  of each page are checked: a line that is just a page number (`3`, `Page 3 of 10`, `- 3 -`) is
+  dropped, and in documents of 3+ pages so is a line that repeats at a page edge on at least 60% of
+  pages, ignoring digits (so `Page 3` matches `Page 4`).
 - A paragraph that continues onto the next page is joined across the page break.
 
-**DOCX headings** are detected from the `Title` and `Heading` paragraph styles.
+**DOCX** paragraphs and tables are read in document order. Each table row becomes one paragraph,
+with its cells joined by ` | `. Merged cells are read once and nested tables are included. Section
+headers and footers are skipped, like PDF page furniture. Headings are detected from the `Title`
+and `Heading` paragraph styles.
 
 **Cleaning** applies Unicode NFKC normalization, which turns ligatures like `ﬁ` into `fi`. It removes
 NUL and control characters, which PostgreSQL text columns reject, and collapses whitespace.
 
-**Known limitation:** the sentence splitter never ends a sentence directly after an initialism, so
+**Sentence boundaries** work for Hebrew and other scripts without letter case: after `.`, `!` or
+`?`, any letter that is not lowercase starts a new sentence.
+
+**Known limitations:** the sentence splitter never ends a sentence directly after an initialism, so
 "…made in the U.S. Next we…" stays one sentence. This is the trade-off for not splitting
-"U.S. dollars".
+"U.S. dollars". For the same reason, a sentence that starts with a lowercase Latin letter is not
+split from the one before it ("approx. ten" stays together).
 
 ## Database schema
 
@@ -352,21 +368,22 @@ roots share a database, `/project-a/docs/guide.pdf` and `/project-b/docs/guide.p
 | Exit code | Meaning | Examples |
 |---|---|---|
 | `0` | Success | Indexed; already indexed; search results; no results |
-| `1` | Unexpected error | |
-| `2` | Invalid arguments | Unknown strategy, blank query, `--top-k 0` |
+| `1` | Unexpected error | Any other failure: one line naming the error type, with secrets removed. No traceback. |
+| `2` | Invalid arguments | Unknown strategy, blank query, `--top-k 0`, `--min-score` outside -1…1 |
 | `3` | Configuration error | `GEMINI_API_KEY` or `POSTGRES_URL` missing |
 | `4` | Input file error | File not found, unsupported type, corrupt or password-protected file |
 | `5` | No extractable text | Scanned or image-only PDF, empty DOCX |
 | `6` | Embedding failure | Invalid API key, quota exhausted, Gemini unavailable after retries |
 | `7` | Database failure | PostgreSQL unreachable, wrong credentials, write failed (rolled back) |
+| `130` | Interrupted | Ctrl+C. A write in progress is rolled back. |
 
 Required cases from the assignment:
 
 - **Missing file / unsupported file type**: checked first, before reading the file (exit 4).
 - **Document with no text**: reported with a hint that it may be scanned (exit 5).
-- **Embedding failure**: rate limits (429), server errors (5xx), and network errors are retried up to
-  4 times with exponential backoff. Other errors fail immediately with a clear message (exit 6), and
-  nothing is written.
+- **Embedding failure**: every request has a 60-second timeout. Rate limits (429), server errors
+  (5xx), network errors, and timeouts are retried up to 4 times with exponential backoff. Other
+  errors fail immediately with a clear message (exit 6), and nothing is written.
 - **Database connection failure**: detected before any Gemini call (exit 7). The message never
   contains the connection string.
 - **Empty search results**: each case prints a clear message and exits 0:
@@ -419,12 +436,16 @@ python -m pip install -r requirements-dev.txt
 python -m pytest
 ```
 
-There are 89 tests:
-- unit tests for cleaning, PDF paragraph rebuilding, all three strategies, and the character cap
-- the Gemini client's retries and response checks, with a fake client
-- every error path in both CLIs
-- integration tests for versioning, rollback, and search, using a separate `jeen_rag_test`
-  database on the same server
+There are 141 tests:
+- unit tests for cleaning, PDF paragraph rebuilding, header/footer removal, all three strategies
+  (including Hebrew text), and the character cap
+- DOCX extraction of tables, merged cells, and nested tables, and a multi-page PDF with a running
+  header and footer
+- the Gemini client's timeout, retries, batching progress, and response checks, with a fake client
+- every error path in both CLIs, including unexpected errors, Ctrl+C, and secret redaction
+- search near-duplicate removal and `--min-score` validation
+- integration tests for versioning, rollback, search, and that no transaction stays open while
+  embedding, using a separate `jeen_rag_test` database on the same server
 
 Gemini is never called from the tests. The integration tests skip automatically if PostgreSQL
 is not running.
@@ -442,6 +463,7 @@ retrieval/
   embeddings.py           Gemini embeddings: batching, retries, shape checks
   db.py                   schema, versioned transactional writes, similarity search
   errors.py               error types and exit codes
+  cli.py                  shared CLI error handling: exit codes, Ctrl+C, secret redaction
 assets/architecture.png   pipeline diagram used in this README
 docs/                     sample PDF and DOCX
 examples/                 captured output: milestone, error handling, retrieval scores

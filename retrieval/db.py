@@ -28,8 +28,16 @@ CREATE INDEX IF NOT EXISTS document_chunks_source_id_idx ON document_chunks (sou
 """
 
 
+# Search fetches top_k * CANDIDATE_FACTOR rows (one per strategy) before removing
+# near-duplicates; hits sharing DUPLICATE_OVERLAP of their words are duplicates.
+CANDIDATE_FACTOR = 3
+DUPLICATE_OVERLAP = 0.6
+
+
 @dataclass(frozen=True)
 class ChunkRow:
+    """One chunk ready to insert: its text, embedding, position, and PDF page."""
+
     chunk_text: str
     embedding: Sequence[float]
     chunk_index: int
@@ -38,6 +46,8 @@ class ChunkRow:
 
 @dataclass(frozen=True)
 class SearchHit:
+    """One search result; ``similarity`` is 1 - cosine distance (1 = same meaning)."""
+
     id: int
     filename: str
     source_id: str
@@ -49,9 +59,14 @@ class SearchHit:
 
 
 def connect(postgres_url: str) -> psycopg.Connection:
-    """Open a connection, create the schema if needed, and register pgvector."""
+    """Open a connection, create the schema if needed, and register pgvector.
+
+    The connection is in autocommit mode: reads finish immediately, so no
+    transaction stays open (idle in transaction) while Gemini is called, and
+    every ``conn.transaction()`` block is a real top-level transaction.
+    """
     try:
-        conn = psycopg.connect(postgres_url, connect_timeout=5)
+        conn = psycopg.connect(postgres_url, connect_timeout=5, autocommit=True)
     except psycopg.OperationalError as exc:
         raise DatabaseError(_describe_connect_error(exc)) from exc
     except psycopg.Error as exc:  # e.g. malformed URL; its message may echo the URL
@@ -80,17 +95,25 @@ def _describe_connect_error(exc: psycopg.OperationalError) -> str:
 
 
 def ensure_schema(conn: psycopg.Connection) -> None:
+    """Create the pgvector extension, the document_chunks table, and its index if missing."""
     with conn.transaction():
         conn.execute("CREATE EXTENSION IF NOT EXISTS vector")
         conn.execute(SCHEMA_SQL)
 
 
 def source_state(conn: psycopg.Connection, source_id: str) -> tuple[str | None, set[str]]:
-    """Return (current content hash, strategies stored) for a source."""
-    rows = conn.execute(
-        "SELECT DISTINCT content_hash, split_strategy FROM document_chunks WHERE source_id = %s",
-        (source_id,),
-    ).fetchall()
+    """Return (current content hash, strategies stored) for a source.
+
+    The hash is None when nothing is stored, or when rows of more than one
+    version exist (the caller then replaces them all).
+    """
+    try:
+        rows = conn.execute(
+            "SELECT DISTINCT content_hash, split_strategy FROM document_chunks WHERE source_id = %s",
+            (source_id,),
+        ).fetchall()
+    except psycopg.Error as exc:
+        raise DatabaseError("Could not read the document's indexed state.") from exc
     if not rows:
         return None, set()
     hashes = {r[0] for r in rows}
@@ -158,6 +181,7 @@ def _filters(strategy: str | None, filename: str | None) -> tuple[str, list]:
 
 
 def count_chunks(conn: psycopg.Connection, strategy: str | None = None, filename: str | None = None) -> int:
+    """Number of stored chunks, optionally limited to one strategy and/or file name."""
     where, params = _filters(strategy, filename)
     try:
         return conn.execute(f"SELECT count(*) FROM document_chunks{where}", params).fetchone()[0]
@@ -173,7 +197,13 @@ def search(
     strategy: str | None = None,
     filename: str | None = None,
 ) -> list[SearchHit]:
-    """Exact nearest-neighbour search by cosine distance."""
+    """Exact nearest-neighbour search by cosine distance.
+
+    Returns at most ``top_k`` hits, best first. Hits below ``min_score`` are
+    dropped, and so are near-duplicates (see ``drop_near_duplicates``), e.g. the
+    same passage indexed with several strategies. Extra candidates are fetched
+    so that removing duplicates does not shrink the result list.
+    """
     from pgvector import Vector
 
     where, params = _filters(strategy, filename)
@@ -186,10 +216,36 @@ def search(
         LIMIT %s
     """
     try:
-        rows = conn.execute(sql, [qv, *params, qv, top_k]).fetchall()
+        rows = conn.execute(sql, [qv, *params, qv, top_k * CANDIDATE_FACTOR]).fetchall()
     except psycopg.Error as exc:
         raise DatabaseError("Similarity search query failed.") from exc
     hits = [SearchHit(*row) for row in rows]
     if min_score is not None:
         hits = [h for h in hits if h.similarity >= min_score]
-    return hits
+    return drop_near_duplicates(hits)[:top_k]
+
+
+def drop_near_duplicates(hits: Sequence[SearchHit], threshold: float = DUPLICATE_OVERLAP) -> list[SearchHit]:
+    """Keep hits in order, skipping any that mostly repeats a better hit of the same source.
+
+    Two hits are near-duplicates when at least ``threshold`` of the shorter
+    one's distinct words also appear in the other. This happens when one
+    document is indexed with several strategies: the paragraph chunk and the
+    fixed window over the same text would otherwise both be returned.
+    Consecutive fixed windows share only their 20-word overlap, so they are kept.
+    """
+    kept: list[tuple[SearchHit, set[str]]] = []
+    for hit in hits:
+        words = set(hit.chunk_text.lower().split())
+        if not any(
+            other.source_id == hit.source_id and _overlap(words, other_words) >= threshold
+            for other, other_words in kept
+        ):
+            kept.append((hit, words))
+    return [hit for hit, _ in kept]
+
+
+def _overlap(a: set[str], b: set[str]) -> float:
+    if not a or not b:
+        return 0.0
+    return len(a & b) / min(len(a), len(b))

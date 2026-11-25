@@ -7,16 +7,18 @@ Example:
 from __future__ import annotations
 
 import argparse
+import math
 import sys
 import textwrap
 
+from retrieval.cli import run_cli, use_utf8_output
 from retrieval.config import STRATEGY_NAMES, load_settings
 from retrieval.db import connect, count_chunks, search
 from retrieval.embeddings import Embedder
-from retrieval.errors import AppError
 
 
 def positive_int(value: str) -> int:
+    """argparse type for --top-k: an integer of at least 1."""
     try:
         number = int(value)
     except ValueError:
@@ -26,12 +28,24 @@ def positive_int(value: str) -> int:
     return number
 
 
+def similarity_score(value: str) -> float:
+    """argparse type for --min-score: a finite cosine similarity in [-1, 1]."""
+    try:
+        number = float(value)
+    except ValueError:
+        raise argparse.ArgumentTypeError("must be a number between -1 and 1") from None
+    if not math.isfinite(number) or not -1.0 <= number <= 1.0:
+        raise argparse.ArgumentTypeError("must be a number between -1 and 1")
+    return number
+
+
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
+    """Parse the command line; a blank --query is rejected with exit code 2."""
     parser = argparse.ArgumentParser(description="Search indexed documents by meaning.")
     parser.add_argument("--query", required=True, help="Natural-language search query")
     parser.add_argument("--top-k", type=positive_int, default=3, help="Number of results (default 3)")
     parser.add_argument(
-        "--min-score", type=float, default=None,
+        "--min-score", type=similarity_score, default=None,
         help="Only return passages with cosine similarity >= this value (optional)",
     )
     parser.add_argument("--strategy", choices=STRATEGY_NAMES, help="Only search this strategy")
@@ -43,6 +57,10 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
 
 
 def run(args: argparse.Namespace) -> None:
+    """Embed the query and print the closest passages, or explain why there are none.
+
+    The database is checked for matching chunks before Gemini is called.
+    """
     settings = load_settings(require_gemini=True)
     with connect(settings.postgres_url) as conn:
         if count_chunks(conn, args.strategy, args.filename) == 0:
@@ -69,13 +87,10 @@ def run(args: argparse.Namespace) -> None:
 
 
 def main(argv: list[str] | None = None) -> int:
+    """Parse arguments, run, and return the process exit code (see retrieval/errors.py)."""
+    use_utf8_output()
     args = parse_args(argv)
-    try:
-        run(args)
-    except AppError as exc:
-        print(f"Error: {exc}", file=sys.stderr)
-        return exc.exit_code
-    return 0
+    return run_cli(lambda: run(args))
 
 
 if __name__ == "__main__":
