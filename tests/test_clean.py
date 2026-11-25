@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
-from retrieval.clean import clean_paragraph, normalize_text, rebuild_pdf_paragraphs
+import pytest
+
+from retrieval.clean import clean_paragraph, normalize_text, rebuild_pdf_paragraphs, strip_page_furniture
 
 # Raw pypdf output for docs/support-guide.pdf, page 1 (captured verbatim).
 SUPPORT_GUIDE_RAW = (
@@ -88,3 +90,50 @@ def test_clean_paragraph_single_line():
 
 def test_empty_text():
     assert rebuild_pdf_paragraphs("   \n  ") == []
+
+
+# --- page furniture (headers, footers, page numbers) ----------------------
+
+
+def page(n, body, total=4):
+    return f"Acme Cloud Support Guide\n{body}\nConfidential · Page {n} of {total}"
+
+
+BODIES = [
+    "Reset your password from the sign-in page.",
+    "Invoices are stored in the Billing section.",
+    "Cancel your plan under Settings.",
+    "Refunds take five to ten business days.",
+]
+
+
+def test_running_header_and_footer_are_removed():
+    pages = [page(n, body) for n, body in enumerate(BODIES, start=1)]
+    assert strip_page_furniture(pages) == BODIES
+
+
+def test_identical_edge_lines_on_most_pages_count_as_furniture():
+    # Ignoring digits, "Section 1 notes" ... "Section 4 notes" are one repeated line.
+    pages = [f"Section {n} notes\n{body}" for n, body in enumerate(BODIES, start=1)]
+    assert strip_page_furniture(pages) == BODIES
+
+
+@pytest.mark.parametrize("number", ["3", "Page 3", "page 3 of 10", "- 3 -", "3 / 10", "p. 3", "עמוד 3 מתוך 10"])
+def test_bare_page_number_is_removed_even_on_a_single_page(number):
+    assert strip_page_furniture([f"Title\nBody text here.\n{number}"]) == ["Title\nBody text here."]
+
+
+def test_repeated_lines_are_kept_in_short_documents():
+    # With fewer than 3 pages a repeated first line may be real content.
+    assert strip_page_furniture(["Intro\nOne.", "Intro\nTwo."]) == ["Intro\nOne.", "Intro\nTwo."]
+
+
+def test_repeated_text_in_the_middle_of_a_page_is_kept():
+    pages = [f"Head {n}\nA\nB\nSame middle line\nC\nD\nFoot" for n in range(4)]
+    assert all("Same middle line" in text for text in strip_page_furniture(pages))
+
+
+def test_numbers_inside_body_lines_are_kept():
+    bodies = ["We keep data for 90 days.", "Plans start at 10 dollars.", "Support answers within 2 hours."]
+    pages = [f"Header\n{body}\n{n}" for n, body in enumerate(bodies, start=1)]
+    assert strip_page_furniture(pages) == bodies

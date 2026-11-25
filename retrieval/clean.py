@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import re
 import unicodedata
+from collections import Counter
 
 TERMINAL_PUNCTUATION = (".", "!", "?", ":", '."', ".'", ".”", "?”", "!”")
 
@@ -19,6 +20,18 @@ SHORT_LINE_RATIO = 0.9
 _CONTROL_CHARS = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]")
 _OPENERS = "\"'“‘(["  # may precede the first letter of a sentence
 _SPACES = re.compile(r"[ \t ]+")
+
+
+# Page furniture (running headers/footers, page numbers) is only looked for in
+# the first and last EDGE_LINES lines of each page. A line counts as a running
+# header/footer when, ignoring digits, it appears there on at least
+# REPEAT_RATIO of the pages of a document with MIN_PAGES_FOR_REPEATS or more pages.
+EDGE_LINES = 2
+REPEAT_RATIO = 0.6
+MIN_PAGES_FOR_REPEATS = 3
+_PAGE_NUMBER = re.compile(
+    r"^(?:page|p\.|עמוד)?\s*[-–—]?\s*\d+\s*(?:(?:of|/|מתוך)\s*\d+)?\s*[-–—]?$", re.IGNORECASE
+)
 
 
 def normalize_text(text: str) -> str:
@@ -100,3 +113,34 @@ def rebuild_pdf_paragraphs(page_text: str) -> list[str]:
 def clean_paragraph(text: str) -> str:
     """Collapse a paragraph to a single line of normalized text."""
     return " ".join(normalize_text(text).split())
+
+
+def strip_page_furniture(pages: list[str]) -> list[str]:
+    """Remove running headers, footers, and page numbers from each page's text.
+
+    Only the first and last EDGE_LINES non-empty lines of a page are candidates.
+    A candidate is removed when it is only a page number ("3", "Page 3 of 10",
+    "- 3 -") or, in documents of MIN_PAGES_FOR_REPEATS pages or more, when the
+    same line (digits ignored, so "Page 3" matches "Page 4") sits at a page edge
+    on at least REPEAT_RATIO of the pages. Returns normalized page texts.
+    """
+    split = [normalize_text(page).split("\n") for page in pages]
+    edges = [_edge_indexes(lines) for lines in split]
+    repeated: set[str] = set()
+    if len(pages) >= MIN_PAGES_FOR_REPEATS:
+        counts = Counter(sig for lines, idx in zip(split, edges) for sig in {_signature(lines[i]) for i in idx})
+        repeated = {sig for sig, n in counts.items() if n >= REPEAT_RATIO * len(pages)}
+    cleaned = []
+    for lines, idx in zip(split, edges):
+        drop = {i for i in idx if _PAGE_NUMBER.match(lines[i]) or _signature(lines[i]) in repeated}
+        cleaned.append("\n".join(line for i, line in enumerate(lines) if i not in drop))
+    return cleaned
+
+
+def _edge_indexes(lines: list[str]) -> set[int]:
+    filled = [i for i, line in enumerate(lines) if line]
+    return set(filled[:EDGE_LINES] + filled[-EDGE_LINES:])
+
+
+def _signature(line: str) -> str:
+    return re.sub(r"\d+", "#", line.lower())

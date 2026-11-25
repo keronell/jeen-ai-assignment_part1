@@ -296,6 +296,10 @@ paragraphs, so paragraphs are rebuilt with these rules:
 - Lines are joined unless a line ends with terminal punctuation, is noticeably shorter than the
   page's longest line, and the next line starts with a capital letter or digit.
 - Words hyphenated across a line break are rejoined.
+- Running headers, footers, and page numbers are removed first. Only the top and bottom two lines
+  of each page are checked: a line that is just a page number (`3`, `Page 3 of 10`, `- 3 -`) is
+  dropped, and in documents of 3+ pages so is a line that repeats at a page edge on at least 60% of
+  pages, ignoring digits (so `Page 3` matches `Page 4`).
 - A paragraph that continues onto the next page is joined across the page break.
 
 **DOCX headings** are detected from the `Title` and `Heading` paragraph styles.

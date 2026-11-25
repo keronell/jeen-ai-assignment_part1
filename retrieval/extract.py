@@ -7,7 +7,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Iterator
 
-from retrieval.clean import clean_paragraph, ends_paragraph, rebuild_pdf_paragraphs
+from retrieval.clean import clean_paragraph, ends_paragraph, rebuild_pdf_paragraphs, strip_page_furniture
 from retrieval.errors import InputFileError, NoTextError
 
 SUPPORTED_EXTENSIONS = {".pdf", ".docx"}
@@ -73,9 +73,9 @@ def _extract_pdf(path: Path) -> list[Block]:
                 raise InputFileError(f"{path.name} is encrypted and cannot be read.") from exc
             if not ok:
                 raise InputFileError(f"{path.name} is password-protected and cannot be read.")
+        page_texts = strip_page_furniture([page.extract_text() or "" for page in reader.pages])
         blocks: list[Block] = []
-        for page_no, page in enumerate(reader.pages, start=1):
-            text = page.extract_text() or ""
+        for page_no, text in enumerate(page_texts, start=1):
             for para in rebuild_pdf_paragraphs(text):
                 para = clean_paragraph(para)
                 if not para:

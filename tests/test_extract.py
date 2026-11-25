@@ -67,3 +67,39 @@ def test_empty_table_rows_are_skipped(tmp_path):
     document.add_table(rows=2, cols=2)
     document.add_paragraph(CONTACT)
     assert [b.text for b in extract_blocks(save(document, tmp_path))] == [CONTACT]
+
+
+def make_paged_pdf(path, pages):
+    """A PDF whose pages carry a running header and a "Page N of M" footer."""
+    from reportlab.lib.pagesizes import A4
+    from reportlab.pdfgen import canvas
+
+    c = canvas.Canvas(str(path), pagesize=A4)
+    for n, lines in enumerate(pages, start=1):
+        c.drawString(72, 800, "Acme Cloud Support Guide")
+        y = 740
+        for line in lines:
+            c.drawString(72, y, line)
+            y -= 16
+        c.drawString(72, 40, f"Confidential - Page {n} of {len(pages)}")
+        c.showPage()
+    c.save()
+    return path
+
+
+def test_pdf_headers_footers_removed_and_paragraph_joined_across_pages(tmp_path):
+    path = make_paged_pdf(tmp_path / "paged.pdf", [
+        ["Password recovery starts on the sign-in page, where the Forgot password",
+         "link sends a reset email that stays"],
+        ["valid for thirty minutes after it was sent to you."],
+        ["Invoices are stored in the Billing section of your dashboard."],
+        ["Cancelling your plan keeps the workspace available until the period ends."],
+    ])
+    blocks = extract_blocks(path)
+    text = " ".join(b.text for b in blocks)
+    assert "Acme Cloud Support Guide" not in text
+    assert "Confidential" not in text and "Page 1 of 4" not in text
+    # With the footer gone, the sentence that crosses the page break is one block.
+    assert blocks[0].text.endswith("a reset email that stays valid for thirty minutes after it was sent to you.")
+    assert blocks[0].page == 1
+    assert [b.page for b in blocks] == [1, 3, 4]
