@@ -181,3 +181,10 @@ def test_enforce_max_chars_keeps_page():
 def test_unknown_strategy_rejected():
     with pytest.raises(ValueError):
         chunk_blocks([Block("text", 1)], "nonsense")
+
+
+def test_cli_strategy_names_match_implemented_strategies():
+    from retrieval.chunking import STRATEGIES
+    from retrieval.config import STRATEGY_NAMES
+
+    assert set(STRATEGY_NAMES) == set(STRATEGIES)

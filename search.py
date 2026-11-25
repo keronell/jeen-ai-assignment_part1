@@ -10,7 +10,7 @@ import argparse
 import sys
 import textwrap
 
-from retrieval.config import load_settings
+from retrieval.config import STRATEGY_NAMES, load_settings
 from retrieval.db import connect, count_chunks, search
 from retrieval.embeddings import Embedder
 from retrieval.errors import AppError
@@ -34,7 +34,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         "--min-score", type=float, default=None,
         help="Only return passages with cosine similarity >= this value (optional)",
     )
-    parser.add_argument("--strategy", choices=["fixed", "sentence", "paragraph"], help="Only search this strategy")
+    parser.add_argument("--strategy", choices=STRATEGY_NAMES, help="Only search this strategy")
     parser.add_argument("--filename", help="Only search chunks from this file name (basename)")
     args = parser.parse_args(argv)
     if not args.query.strip():
