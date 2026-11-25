@@ -70,3 +70,18 @@ def test_database_down(monkeypatch, fake_embedder, capsys):
     captured = capsys.readouterr()
     assert "s3cret-pw" not in captured.out + captured.err
     assert fake_embedder.total_calls == 0
+
+
+def test_same_passage_from_several_strategies_is_shown_once(tmp_path, db, fake_embedder, capsys):
+    path = make_docx(tmp_path / "guide.docx", [PASSWORD_TEXT, INVOICE_TEXT])
+    for strategy in ("paragraph", "sentence", "fixed"):
+        assert index_documents.main(["--file", str(path), "--strategy", strategy,
+                                     "--source-root", str(tmp_path)]) == 0
+    capsys.readouterr()
+    assert run_search(PASSWORD_TEXT, "--top-k", "5") == 0
+    out = capsys.readouterr().out
+    # The sentence and fixed chunks each contain both paragraphs, so they repeat
+    # the paragraph hits and are dropped: 2 results instead of 4.
+    assert "Top 2 result(s)" in out
+    assert "similarity 1.0000" in out and "strategy=paragraph  chunk=0" in out
+    assert "strategy=fixed" not in out and "strategy=sentence" not in out

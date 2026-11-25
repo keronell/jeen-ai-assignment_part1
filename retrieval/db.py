@@ -28,6 +28,12 @@ CREATE INDEX IF NOT EXISTS document_chunks_source_id_idx ON document_chunks (sou
 """
 
 
+# Search fetches top_k * CANDIDATE_FACTOR rows (one per strategy) before removing
+# near-duplicates; hits sharing DUPLICATE_OVERLAP of their words are duplicates.
+CANDIDATE_FACTOR = 3
+DUPLICATE_OVERLAP = 0.6
+
+
 @dataclass(frozen=True)
 class ChunkRow:
     chunk_text: str
@@ -185,7 +191,13 @@ def search(
     strategy: str | None = None,
     filename: str | None = None,
 ) -> list[SearchHit]:
-    """Exact nearest-neighbour search by cosine distance."""
+    """Exact nearest-neighbour search by cosine distance.
+
+    Returns at most ``top_k`` hits, best first. Hits below ``min_score`` are
+    dropped, and so are near-duplicates (see ``drop_near_duplicates``), e.g. the
+    same passage indexed with several strategies. Extra candidates are fetched
+    so that removing duplicates does not shrink the result list.
+    """
     from pgvector import Vector
 
     where, params = _filters(strategy, filename)
@@ -198,10 +210,36 @@ def search(
         LIMIT %s
     """
     try:
-        rows = conn.execute(sql, [qv, *params, qv, top_k]).fetchall()
+        rows = conn.execute(sql, [qv, *params, qv, top_k * CANDIDATE_FACTOR]).fetchall()
     except psycopg.Error as exc:
         raise DatabaseError("Similarity search query failed.") from exc
     hits = [SearchHit(*row) for row in rows]
     if min_score is not None:
         hits = [h for h in hits if h.similarity >= min_score]
-    return hits
+    return drop_near_duplicates(hits)[:top_k]
+
+
+def drop_near_duplicates(hits: Sequence[SearchHit], threshold: float = DUPLICATE_OVERLAP) -> list[SearchHit]:
+    """Keep hits in order, skipping any that mostly repeats a better hit of the same source.
+
+    Two hits are near-duplicates when at least ``threshold`` of the shorter
+    one's distinct words also appear in the other. This happens when one
+    document is indexed with several strategies: the paragraph chunk and the
+    fixed window over the same text would otherwise both be returned.
+    Consecutive fixed windows share only their 20-word overlap, so they are kept.
+    """
+    kept: list[tuple[SearchHit, set[str]]] = []
+    for hit in hits:
+        words = set(hit.chunk_text.lower().split())
+        if not any(
+            other.source_id == hit.source_id and _overlap(words, other_words) >= threshold
+            for other, other_words in kept
+        ):
+            kept.append((hit, words))
+    return [hit for hit, _ in kept]
+
+
+def _overlap(a: set[str], b: set[str]) -> float:
+    if not a or not b:
+        return 0.0
+    return len(a & b) / min(len(a), len(b))
