@@ -132,3 +132,33 @@ def test_invalid_strategy_is_rejected_by_argparse(tmp_path, env):
     with pytest.raises(SystemExit) as exc:
         run_index(tmp_path / "x.pdf", "words")
     assert exc.value.code == 2
+
+
+def test_pdf_that_fails_while_reading_a_page_is_corrupt(tmp_path, env, capsys, monkeypatch):
+    # The file opens, then the parser fails deep inside the page tree.
+    from pypdf import PageObject
+
+    def broken(self, *args, **kwargs):
+        raise IndexError("list index out of range")
+
+    monkeypatch.setattr(PageObject, "extract_text", broken)
+    path = make_pdf(tmp_path / "broken_page.pdf", [PASSWORD_TEXT])
+    assert run_index(path) == 4
+    err = capsys.readouterr().err
+    assert "broken_page.pdf: the PDF appears to be corrupt" in err
+    assert "Unexpected error" not in err
+
+
+def test_docx_that_fails_while_reading_the_body_is_corrupt(tmp_path, env, capsys, monkeypatch):
+    # The package opens, then walking the body content fails.
+    from docx.document import Document
+
+    def broken(self):
+        raise IndexError("list index out of range")
+
+    monkeypatch.setattr(Document, "iter_inner_content", broken)
+    path = make_docx(tmp_path / "broken_body.docx", [PASSWORD_TEXT])
+    assert run_index(path) == 4
+    err = capsys.readouterr().err
+    assert "broken_body.docx: the DOCX appears to be corrupt" in err
+    assert "Unexpected error" not in err

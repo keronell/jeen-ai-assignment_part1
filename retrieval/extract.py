@@ -63,7 +63,6 @@ def extract_blocks(path: Path) -> list[Block]:
 
 def _extract_pdf(path: Path) -> list[Block]:
     from pypdf import PdfReader
-    from pypdf.errors import PdfReadError
 
     try:
         reader = PdfReader(path)
@@ -92,7 +91,7 @@ def _extract_pdf(path: Path) -> list[Block]:
         return blocks
     except InputFileError:
         raise
-    except (PdfReadError, ValueError, KeyError, TypeError, OSError) as exc:
+    except Exception as exc:  # PdfReadError, IndexError, AttributeError, ... from a malformed file
         raise InputFileError(f"Could not read {path.name}: the PDF appears to be corrupt.") from exc
 
 
@@ -102,15 +101,13 @@ def _is_first_block_of_page(blocks: list[Block], page_no: int) -> bool:
 
 def _extract_docx(path: Path) -> list[Block]:
     import docx
-    from docx.opc.exceptions import PackageNotFoundError
 
+    # Opening and walking the body both stay inside the try: a malformed file can
+    # open fine and fail only while its content is read.
     try:
-        document = docx.Document(str(path))
-    except (PackageNotFoundError, KeyError, ValueError, OSError) as exc:
+        return list(_docx_blocks(docx.Document(str(path))))
+    except Exception as exc:  # BadZipFile, lxml errors, IndexError, ... from a malformed file
         raise InputFileError(f"Could not read {path.name}: the DOCX appears to be corrupt.") from exc
-    except Exception as exc:  # zipfile.BadZipFile, lxml errors, ...
-        raise InputFileError(f"Could not read {path.name}: the DOCX appears to be corrupt.") from exc
-    return list(_docx_blocks(document))
 
 
 def _docx_blocks(container) -> Iterator[Block]:
