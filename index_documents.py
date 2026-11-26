@@ -82,9 +82,8 @@ def run(args: argparse.Namespace) -> None:
         if current_hash == content_hash and strategy in strategies:
             print(f"Already indexed: {path.name} ({source_id}) with strategy '{strategy}'. Nothing to do.")
             return
-        replace_source = current_hash is not None and current_hash != content_hash
-        if current_hash is None and strategies:  # inconsistent mixed versions: start clean
-            replace_source = True
+        # write_document re-applies the version rule under a per-source lock, in
+        # case another run changes the stored rows while this one is embedding.
 
         # 3. Embed.
         print(f"Embedding {len(chunks)} chunk(s) from {path.name} using '{strategy}' strategy...")
@@ -97,17 +96,20 @@ def run(args: argparse.Namespace) -> None:
             ChunkRow(chunk_text=c.text, embedding=v, chunk_index=i, page_number=c.page)
             for i, (c, v) in enumerate(zip(chunks, vectors))
         ]
-        deleted = write_document(
+        result = write_document(
             conn,
             source_id=source_id,
             filename=path.name,
             strategy=strategy,
             content_hash=content_hash,
             rows=rows,
-            replace_source=replace_source,
         )
 
-    note = f" Replaced {deleted} chunk(s) from the previous version." if replace_source else ""
+    if not result.written:
+        print(f"Already indexed by another run: {path.name} ({source_id}) with strategy '{strategy}'. "
+              "Nothing written.")
+        return
+    note = f" Replaced {result.deleted} chunk(s) from the previous version." if result.deleted else ""
     print(f"Indexed {path.name} ({source_id}): {len(rows)} chunk(s) committed, strategy '{strategy}'.{note}")
 
 

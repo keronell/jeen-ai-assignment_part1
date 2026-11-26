@@ -444,7 +444,10 @@ Each source has exactly one current version, identified by its content hash:
 | File changed (new hash) | All rows of the old version, **for every strategy**, are deleted and the new chunks inserted in the same transaction. Search never returns passages from an old version. Re-index other strategies if needed. |
 
 Every document is written in a **single transaction**. If any step fails, nothing changes and the
-previous version stays searchable.
+previous version stays searchable. The transaction locks the document's `source_id` and applies
+the rule above to the rows stored at that moment, so two runs for the same document at the same
+time cannot undo each other: both strategies of a new version are kept, and a second run for the
+same strategy writes nothing.
 
 **Use one source root per database.** Relative IDs are only unique within one root. If two different
 roots share a database, `/project-a/docs/guide.pdf` and `/project-b/docs/guide.pdf` both become

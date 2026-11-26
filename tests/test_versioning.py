@@ -76,6 +76,41 @@ def test_new_strategy_for_same_version_coexists(tmp_path, db, fake_embedder):
     assert {r[1] for r in rows(db)} == {"paragraph", "sentence"}
 
 
+def index_during_embedding(fake_embedder, action):
+    """Run ``action`` while the next indexing run is embedding, after it read the stored state."""
+    embed = fake_embedder.embed_documents
+
+    def embed_then_act(texts, progress=None):
+        fake_embedder.embed_documents = embed
+        action()
+        return embed(texts, progress)
+
+    fake_embedder.embed_documents = embed_then_act
+
+
+def test_concurrent_runs_for_a_new_version_keep_both_strategies(tmp_path, db, fake_embedder, capsys):
+    path = make_docx(tmp_path / "guide.docx", [PASSWORD_TEXT, INVOICE_TEXT])
+    assert index(path, "fixed", tmp_path) == 0
+    assert index(path, "paragraph", tmp_path) == 0
+    make_docx(path, [PASSWORD_TEXT, "Invoices now live under Settings, then Billing, then History."])
+
+    # Both runs see the old version before either writes the new one.
+    index_during_embedding(fake_embedder, lambda: index(path, "fixed", tmp_path))
+    assert index(path, "paragraph", tmp_path) == 0
+
+    remaining = rows(db)
+    assert {r[1] for r in remaining} == {"fixed", "paragraph"}
+    assert len({r[2] for r in remaining}) == 1  # only the new version
+
+
+def test_concurrent_runs_for_the_same_strategy_write_once(tmp_path, db, fake_embedder, capsys):
+    path = make_docx(tmp_path / "guide.docx", [PASSWORD_TEXT, INVOICE_TEXT])
+    index_during_embedding(fake_embedder, lambda: index(path, "paragraph", tmp_path))
+    assert index(path, "paragraph", tmp_path) == 0
+    assert "Already indexed by another run" in capsys.readouterr().out
+    assert [r[3] for r in rows(db)] == [0, 1]
+
+
 def test_failed_replacement_keeps_previous_version_searchable(tmp_path, db, fake_embedder, capsys):
     path = make_docx(tmp_path / "guide.docx", [PASSWORD_TEXT, INVOICE_TEXT])
     assert index(path, "paragraph", tmp_path) == 0
