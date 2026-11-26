@@ -288,3 +288,31 @@ def test_pdf_blank_lines_still_split_when_the_layout_cannot_decide(tmp_path, mon
     assert [b.text for b in extract_blocks(path)] == [
         "first paragraph without a full stop", "second paragraph starts lower case and continues here",
     ]
+
+
+class BatchedPage:
+    """Stands in for a pypdf page whose producer draws several lines in one text operation."""
+
+    def __init__(self, fragments):
+        self.fragments = fragments  # (text, baseline y)
+
+    def extract_text(self, visitor_text):
+        for text, y in self.fragments:
+            visitor_text(text, [1, 0, 0, 1, 0, 0], [1, 0, 0, 1, 72, y], None, 10)
+        return "".join(text for text, _ in self.fragments)
+
+
+def test_lines_batched_into_one_fragment_get_no_invented_positions():
+    # Six evenly spaced lines of one paragraph (pitch 12); lines 4-6 arrive as one
+    # fragment that reports only the last baseline, 640, for all three.
+    from retrieval import extract
+
+    page = BatchedPage([
+        ("the first line of a paragraph\n", 700), ("that keeps going on the second\n", 688),
+        ("and on the third line\n", 676), ("then the fourth\nand the fifth\nand the sixth\n", 640),
+        ("still the same paragraph\n", 628), ("until it ends here", 616),
+    ])
+    lines = extract._page_lines(page)
+    assert lines.ys[:3] == [700, 688, 676] and lines.ys[3:6] == [None, None, None]
+    # Without invented positions, no false 36-point gap splits the paragraph.
+    assert len(extract._page_paragraphs(lines, set())) == 1
