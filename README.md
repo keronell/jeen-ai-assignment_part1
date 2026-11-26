@@ -137,7 +137,9 @@ python search.py --query TEXT [--top-k N] [--min-score S] [--strategy NAME] [--f
 
 When a document is indexed with several strategies, the same passage exists more than once. Search
 skips a result whose words mostly (≥ 60%) repeat a higher-ranked result from the same document, so
-each passage is shown once, from the best-scoring strategy. Use `--strategy` to compare strategies.
+each passage is shown once, from the best-scoring strategy. If skipped duplicates leave fewer than
+`--top-k` results, search looks further down the ranking, so fewer are shown only when fewer
+distinct passages match. Use `--strategy` to compare strategies.
 
 Each result shows its rank, cosine similarity (1 = identical meaning), file name, page (for PDFs),
 strategy, chunk position, row ID, and the passage text.
