@@ -12,6 +12,7 @@ from retrieval.chunking import (
     fixed_chunks,
     paragraph_chunks,
     sentence_chunks,
+    split_long_sentence,
     split_sentences,
     split_text,
 )
@@ -106,6 +107,64 @@ def test_sentence_longer_than_target_becomes_its_own_chunk():
 def test_sentence_page_is_page_of_first_sentence():
     chunks = sentence_chunks([Block("First page text.", 1), Block("Second page text.", 2)])
     assert chunks == [Chunk("First page text. Second page text.", 1)]
+
+
+
+# --- sentences longer than the character cap ------------------------------
+
+CLAUSE = "the billing team reviews the purchase date and the plan type"  # 60 chars
+
+
+def long_sentence(clauses: int, sep: str = ", ") -> str:
+    return "When a refund is requested " + sep.join([CLAUSE] * clauses) + "."
+
+
+def test_long_sentence_is_split_at_clause_boundaries_in_production_path():
+    sentence = long_sentence(40)  # about 2,500 characters, one sentence
+    assert len(sentence) > MAX_CHUNK_CHARS
+    chunks = chunk_blocks([Block(f"Short intro. {sentence} Short outro.", 3)], "sentence")
+    texts = [c.text for c in chunks]
+    assert all(0 < len(t) <= MAX_CHUNK_CHARS for t in texts)
+    # Every cut falls on a clause break, and no text is lost.
+    # The pieces are over 120 words, so the short sentences around them stay apart.
+    assert texts[0] == "Short intro." and texts[-1] == "Short outro."
+    pieces = texts[1:-1]
+    assert len(pieces) == 2
+    assert pieces[0].startswith("When a refund") and pieces[0].endswith(",")
+    assert pieces[-1].endswith("the plan type.")
+    assert " ".join(texts) == f"Short intro. {sentence} Short outro."
+    assert {c.page for c in chunks} == {3}
+
+
+@pytest.mark.parametrize("sep", ["; ", ": ", " — "])
+def test_long_sentence_splits_at_other_clause_marks(sep):
+    pieces = split_long_sentence(long_sentence(40, sep), 1500)
+    assert len(pieces) > 1
+    assert all(len(p) <= 1500 for p in pieces)
+    assert all(p.endswith(sep.strip()) for p in pieces[:-1])
+
+
+def test_long_sentence_without_clause_marks_falls_back_to_whitespace():
+    sentence = long_sentence(40, sep=" and ")
+    pieces = split_long_sentence(sentence, 1500)
+    assert all(len(p) <= 1500 for p in pieces)
+    assert " ".join(pieces) == sentence
+
+
+def test_long_sentence_without_whitespace_is_cut_at_the_cap():
+    assert [len(p) for p in split_long_sentence("x" * 3200, 1500)] == [1500, 1500, 200]
+
+
+def test_sentence_within_cap_is_unchanged():
+    assert split_long_sentence("Short sentence, with a comma.", 1500) == ["Short sentence, with a comma."]
+
+
+def test_sentence_groups_respect_the_character_cap():
+    # Two sentences of few but long words: under 120 words together, over 1,500 characters.
+    long_words = " ".join(["internationalisation-configuration"] * 25)  # 25 words, ~875 chars
+    first, second = f"First {long_words}.", f"Second {long_words}."
+    chunks = chunk_blocks([Block(f"{first} {second}", 1)], "sentence")
+    assert [c.text for c in chunks] == [first, second]
 
 
 # --- paragraph -----------------------------------------------------------
