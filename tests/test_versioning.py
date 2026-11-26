@@ -111,6 +111,22 @@ def test_concurrent_runs_for_the_same_strategy_write_once(tmp_path, db, fake_emb
     assert [r[3] for r in rows(db)] == [0, 1]
 
 
+def test_run_that_read_an_older_version_does_not_replace_a_newer_one(tmp_path, db, fake_embedder, capsys):
+    path = make_docx(tmp_path / "guide.docx", [PASSWORD_TEXT, INVOICE_TEXT])
+
+    def update_and_index_v2():
+        make_docx(path, [PASSWORD_TEXT, "Invoices now live under Settings, then Billing, then History."])
+        assert index(path, "paragraph", tmp_path) == 0
+
+    # The v1 run is still embedding when v2 is written and indexed.
+    index_during_embedding(fake_embedder, update_and_index_v2)
+    assert index(path, "paragraph", tmp_path) == 4
+    assert "changed while it was being indexed" in capsys.readouterr().err
+
+    remaining = rows(db, "SELECT chunk_text FROM document_chunks ORDER BY chunk_index")
+    assert [r[0] for r in remaining] == [PASSWORD_TEXT, "Invoices now live under Settings, then Billing, then History."]
+
+
 def test_failed_replacement_keeps_previous_version_searchable(tmp_path, db, fake_embedder, capsys):
     path = make_docx(tmp_path / "guide.docx", [PASSWORD_TEXT, INVOICE_TEXT])
     assert index(path, "paragraph", tmp_path) == 0

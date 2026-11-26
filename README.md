@@ -447,7 +447,9 @@ Every document is written in a **single transaction**. If any step fails, nothin
 previous version stays searchable. The transaction locks the document's `source_id` and applies
 the rule above to the rows stored at that moment, so two runs for the same document at the same
 time cannot undo each other: both strategies of a new version are kept, and a second run for the
-same strategy writes nothing.
+same strategy writes nothing. While holding the lock, a run also hashes the file again; if it
+changed after the run read it, a newer version may already be stored, so the run writes nothing and
+exits with code 4.
 
 **Use one source root per database.** Relative IDs are only unique within one root. If two different
 roots share a database, `/project-a/docs/guide.pdf` and `/project-b/docs/guide.pdf` both become
@@ -461,7 +463,7 @@ roots share a database, `/project-a/docs/guide.pdf` and `/project-b/docs/guide.p
 | `1` | Unexpected error | Any other failure: one line naming the error type, with secrets removed. No traceback. |
 | `2` | Invalid arguments | Unknown strategy, blank query, `--top-k 0`, `--min-score` outside -1…1 |
 | `3` | Configuration error | `GEMINI_API_KEY` or `POSTGRES_URL` missing |
-| `4` | Input file error | File not found, unsupported type, corrupt or password-protected file |
+| `4` | Input file error | File not found, unsupported type, corrupt or password-protected file; the file changed while it was being indexed |
 | `5` | No extractable text | Scanned or image-only PDF, empty DOCX |
 | `6` | Embedding failure | Invalid API key, quota exhausted, Gemini unavailable after retries |
 | `7` | Database failure | PostgreSQL unreachable, wrong credentials, write failed (rolled back) |

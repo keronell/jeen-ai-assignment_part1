@@ -103,6 +103,9 @@ def run(args: argparse.Namespace) -> None:
             strategy=strategy,
             content_hash=content_hash,
             rows=rows,
+            # Checked under the lock: if the file changed since it was hashed,
+            # a newer version may already be stored and must not be replaced.
+            still_current=lambda: path.is_file() and sha256_of(path) == content_hash,
         )
 
     if not result.written:

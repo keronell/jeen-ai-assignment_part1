@@ -3,12 +3,12 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Sequence
+from typing import Callable, Sequence
 
 import psycopg
 
 from retrieval.config import EMBEDDING_DIM
-from retrieval.errors import DatabaseError
+from retrieval.errors import DatabaseError, StaleVersionError
 
 SCHEMA_SQL = f"""
 CREATE TABLE IF NOT EXISTS document_chunks (
@@ -140,6 +140,7 @@ def write_document(
     strategy: str,
     content_hash: str,
     rows: Sequence[ChunkRow],
+    still_current: Callable[[], bool] | None = None,
 ) -> WriteResult:
     """Store one document's chunks in a single transaction.
 
@@ -150,12 +151,22 @@ def write_document(
     and strategy are already stored, by a run that finished in the meantime,
     nothing is written. Any failure rolls the whole transaction back, leaving
     the previous version intact.
+
+    ``still_current`` is called once the lock is held. If it returns False,
+    this version is no longer the document's current one (the file changed
+    after it was read, and a newer run may already have stored the new
+    version), so nothing is deleted or written and StaleVersionError is raised.
     """
     from pgvector import Vector
 
     try:
         with conn.transaction():
             conn.execute("SELECT pg_advisory_xact_lock(hashtextextended(%s, 0))", (source_id,))
+            if still_current is not None and not still_current():
+                raise StaleVersionError(
+                    f"{filename} changed while it was being indexed, so this run's version is out of "
+                    "date and nothing was written. Run the command again to index the current file."
+                )
             deleted = conn.execute(
                 "DELETE FROM document_chunks WHERE source_id = %s AND content_hash <> %s",
                 (source_id, content_hash),
