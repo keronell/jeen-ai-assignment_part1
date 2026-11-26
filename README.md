@@ -296,9 +296,15 @@ on the text; the model's input limit is 2,048 tokens.
 
 **PDF paragraphs.** `pypdf` returns one line per visual line, usually without blank lines between
 paragraphs, so paragraphs are rebuilt with these rules:
-- Lines are joined unless a line ends with terminal punctuation, is noticeably shorter than the
-  page's longest line, and the next line starts a sentence: a capital letter, a digit, or a letter
-  from a script without letter case, such as Hebrew.
+- The page layout decides first. Each line's position is read from the PDF, and the page's line
+  spacing is the smallest gap between lines that repeats. A gap more than 1.4× that spacing ends a
+  paragraph, and an ordinary line gap never does, even after a full stop. A line in a larger font
+  than the next (a heading) stays with the text below it.
+- Text rules decide wherever the layout can't: no position data, a gap that jumps up the page (a
+  new column), or a page with no paragraph spacing at all (paragraphs marked only by indentation).
+  There, lines are joined unless a line ends with terminal punctuation, is noticeably shorter than
+  the page's longest line, and the next line starts a sentence: a capital letter, a digit, or a
+  letter from a script without letter case, such as Hebrew.
 - Words hyphenated across a line break are rejoined.
 - Running headers, footers, and page numbers are removed first. Only the top and bottom two lines
   of each page are checked: a line that is just a page number (`3`, `Page 3 of 10`, `- 3 -`) is
