@@ -141,3 +141,23 @@ def test_progress_is_reported_after_each_batch(monkeypatch):
     seen = []
     emb.embed_documents(["a", "b", "c", "d", "e"], progress=lambda done, total: seen.append((done, total)))
     assert seen == [(2, 5), (4, 5), (5, 5)]
+
+
+@pytest.mark.parametrize("name", ["ReadError", "WriteError", "CloseError", "ConnectError",
+                                  "RemoteProtocolError", "ReadTimeout", "PoolTimeout"])
+def test_transport_errors_mid_request_are_retried(name):
+    import httpx2
+
+    emb, models = make_embedder([getattr(httpx2, name)("connection lost")])
+    assert len(emb.embed_query("q")) == 768
+    assert len(models.calls) == 2
+
+
+@pytest.mark.parametrize("name", ["UnsupportedProtocol", "ProxyError", "LocalProtocolError"])
+def test_transport_configuration_errors_are_not_retried(name):
+    import httpx2
+
+    emb, models = make_embedder([getattr(httpx2, name)("misconfigured")])
+    with pytest.raises(EmbeddingError, match="could not be made"):
+        emb.embed_query("q")
+    assert len(models.calls) == 1

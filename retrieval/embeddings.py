@@ -95,9 +95,19 @@ class Embedder:
         return vectors
 
 
+# Base classes of the HTTP transport's (httpx2) retryable errors, matched by name
+# so the transport is not imported here. NetworkError covers ConnectError and a
+# connection lost mid-request (ReadError, WriteError); RemoteProtocolError is a
+# server closing the connection mid-response. Configuration problems such as
+# UnsupportedProtocol or ProxyError are not retried.
+_TRANSIENT_BASES = {"NetworkError", "TimeoutException", "RemoteProtocolError"}
+
+
 def _is_transient_network_error(exc: BaseException) -> bool:
     """Connection failures and timeouts are worth retrying; local errors are not."""
     if isinstance(exc, (ConnectionError, TimeoutError)):
+        return True
+    if _TRANSIENT_BASES & {cls.__name__ for cls in type(exc).__mro__}:
         return True
     name = type(exc).__name__
     return any(word in name for word in ("Timeout", "Connect", "Network", "RemoteProtocol"))
