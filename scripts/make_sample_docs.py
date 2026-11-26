@@ -210,8 +210,9 @@ PRODUCT_HANDBOOK = [
     ("h", "Troubleshooting"),
     (
         "p",
-        "Most problems can be solved without contacting support. Before opening a request, work "
-        "through the checks below, which cover the questions our team receives most often.",
+        "These checks cover missing projects, paused uploads, silent integrations, rejected "
+        "two-factor codes and unwanted file changes, the five problems behind most support "
+        "requests. Each one can be fixed by a member or an administrator in a few minutes.",
     ),
     (
         "ul",
