@@ -382,8 +382,9 @@ Required cases from the assignment:
 - **Missing file / unsupported file type**: checked first, before reading the file (exit 4).
 - **Document with no text**: reported with a hint that it may be scanned (exit 5).
 - **Embedding failure**: every request has a 60-second timeout. Rate limits (429), server errors
-  (5xx), network errors, and timeouts are retried up to 4 times with exponential backoff. Other
-  errors fail immediately with a clear message (exit 6), and nothing is written.
+  (5xx), network errors (including a connection lost mid-request), and timeouts are retried up to 4
+  times with exponential backoff. Other errors fail immediately with a clear message (exit 6), and
+  nothing is written.
 - **Database connection failure**: detected before any Gemini call (exit 7). The message never
   contains the connection string.
 - **Empty search results**: each case prints a clear message and exits 0:
