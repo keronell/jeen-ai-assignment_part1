@@ -203,3 +203,55 @@ def test_pdf_blank_lines_still_split_when_the_layout_cannot_decide(tmp_path, mon
     assert [b.text for b in extract_blocks(path)] == [
         "first paragraph without a full stop", "second paragraph starts lower case and continues here",
     ]
+
+
+def add_table(document, rows):
+    table = document.add_table(rows=len(rows), cols=len(rows[0]))
+    for row, values in zip(table.rows, rows):
+        for cell, value in zip(row.cells, values):
+            cell.text = value
+    return table
+
+
+def test_header_row_labels_the_cells_of_every_other_row(tmp_path):
+    document = docx.Document()
+    add_table(document, [["Plan", "Cancel within", "Refund"],
+                         ["Monthly", "48 hours of a renewal", "That month's charge"],
+                         ["Annual", "After 14 days", "None; the plan stays active"]])
+    assert [b.text for b in extract_blocks(save(document, tmp_path))] == [
+        "Plan: Monthly | Cancel within: 48 hours of a renewal | Refund: That month's charge",
+        "Plan: Annual | Cancel within: After 14 days | Refund: None; the plan stays active",
+    ]
+
+
+def test_two_column_key_value_table_keeps_its_first_row_as_data(tmp_path):
+    document = docx.Document()
+    add_table(document, [["Refund window", "14 days"], ["Support hours", "08:00 to 20:00"]])
+    assert [b.text for b in extract_blocks(save(document, tmp_path))] == [
+        "Refund window | 14 days", "Support hours | 08:00 to 20:00",
+    ]
+
+
+def test_bold_or_marked_first_row_of_two_columns_is_a_header(tmp_path):
+    from docx.oxml import OxmlElement
+    from docx.oxml.ns import qn
+
+    document = docx.Document()
+    bold = add_table(document, [["Setting", "Default"], ["Session timeout", "12 hours"]])
+    for cell in bold.rows[0].cells:
+        cell.paragraphs[0].runs[0].bold = True
+    marked = add_table(document, [["Region", "Backup time"], ["Europe", "02:00 UTC"]])
+    marked.rows[0]._tr.get_or_add_trPr().append(OxmlElement("w:tblHeader"))
+    assert [b.text for b in extract_blocks(save(document, tmp_path))] == [
+        "Setting: Session timeout | Default: 12 hours", "Region: Europe | Backup time: 02:00 UTC",
+    ]
+
+
+def test_header_label_follows_a_merged_cell_to_the_right_column(tmp_path):
+    document = docx.Document()
+    table = add_table(document, [["Plan", "Price", "Storage"], ["", "", "100 GB"]])
+    merged = table.cell(1, 0).merge(table.cell(1, 1))
+    merged.text = "Business, billed yearly"
+    assert [b.text for b in extract_blocks(save(document, tmp_path))] == [
+        "Plan: Business, billed yearly | Storage: 100 GB",
+    ]

@@ -186,26 +186,74 @@ def _docx_blocks(container) -> Iterator[Block]:
     """Body paragraphs and table rows in document order.
 
     Each table row becomes one block, its cells joined with " | ", so a row such
-    as "Refund window | 14 days" stays together. Section headers and footers are
-    left out on purpose: they repeat on every page and would add noise.
+    as "Refund window | 14 days" stays together. When the first row is a header
+    row (see ``_is_header_row``), it is not a block of its own; instead every
+    other row labels its cells with it ("Plan: Annual | Refund: None"), so a
+    row still says what its values mean when it is retrieved alone. Section
+    headers and footers are left out on purpose: they repeat on every page and
+    would add noise.
     """
     from docx.table import Table
 
     for item in container.iter_inner_content():
         if isinstance(item, Table):
-            for row in item.rows:
-                cells, seen = [], set()
-                for cell in row.cells:
-                    if id(cell._tc) in seen:  # a merged cell is returned once per grid column
-                        continue
-                    seen.add(id(cell._tc))
-                    text = " ".join(b.text for b in _docx_blocks(cell) if b.text)
-                    if text:
-                        cells.append(text)
-                if cells:
-                    yield Block(clean_paragraph(" | ".join(cells)), None)
+            rows = [_row_cells(row) for row in item.rows]
+            header_by_column: dict[int, str] = {}
+            if len(rows) >= 2 and _is_header_row(item.rows[0], rows[0]):
+                header_by_column = dict(rows[0])
+                rows = rows[1:]
+            for cells in rows:
+                parts = [
+                    f"{header_by_column[col]}: {text}" if header_by_column.get(col) else text
+                    for col, text in cells
+                    if text
+                ]
+                if parts:
+                    yield Block(clean_paragraph(" | ".join(parts)), None)
         else:
             yield Block(clean_paragraph(item.text), None, heading=_is_heading_style(item))
+
+
+def _row_cells(row) -> list[tuple[int, str]]:
+    """(grid column, text) for each distinct cell of a table row."""
+    cells, seen = [], set()
+    for col, cell in enumerate(row.cells):
+        if id(cell._tc) in seen:  # a merged cell is returned once per grid column
+            continue
+        seen.add(id(cell._tc))
+        cells.append((col, clean_paragraph(" ".join(b.text for b in _docx_blocks(cell) if b.text))))
+    return cells
+
+
+# A first-row cell longer than this, or ending a sentence, is data, not a column label.
+HEADER_CELL_MAX_WORDS = 4
+
+
+def _is_header_row(row, cells: list[tuple[int, str]]) -> bool:
+    """True if a table's first row labels its columns.
+
+    Either Word marks it as a repeating header row, or every cell is a short
+    label (filled, at most HEADER_CELL_MAX_WORDS words, without sentence
+    punctuation) and the row looks like a header: the table has three or more
+    columns, or the row is bold. A two-column key/value table ("Refund window |
+    14 days") has short first-row cells too, so two plain columns are not
+    enough; its first row stays data.
+    """
+    from docx.oxml.ns import qn
+
+    tr_pr = row._tr.trPr
+    if tr_pr is not None and tr_pr.find(qn("w:tblHeader")) is not None:
+        return True
+    labels = bool(cells) and all(
+        text and len(text.split()) <= HEADER_CELL_MAX_WORDS and not ends_paragraph(text)
+        for _, text in cells
+    )
+    return labels and (len(cells) >= 3 or _is_bold_row(row))
+
+
+def _is_bold_row(row) -> bool:
+    runs = [run for cell in row.cells for p in cell.paragraphs for run in p.runs if run.text.strip()]
+    return bool(runs) and all(run.bold for run in runs)
 
 
 def _is_heading_style(paragraph) -> bool:
