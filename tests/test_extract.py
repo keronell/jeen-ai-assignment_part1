@@ -103,3 +103,30 @@ def test_pdf_headers_footers_removed_and_paragraph_joined_across_pages(tmp_path)
     assert blocks[0].text.endswith("a reset email that stays valid for thirty minutes after it was sent to you.")
     assert blocks[0].page == 1
     assert [b.page for b in blocks] == [1, 3, 4]
+
+
+def test_pdf_paragraph_spanning_three_pages_is_one_block(tmp_path):
+    path = make_paged_pdf(tmp_path / "three_pages.pdf", [
+        ["A refund request is reviewed by the billing team, which checks the",
+         "purchase date, the plan type and"],
+        ["any credits already applied to the account, and then sends a",
+         "confirmation email that explains"],
+        ["the amount and the expected date of the payment."],
+        ["Invoices are stored in the Billing section of your dashboard."],
+    ])
+    blocks = extract_blocks(path)
+    assert [b.page for b in blocks] == [1, 4]
+    assert blocks[0].text.startswith("A refund request is reviewed")
+    assert blocks[0].text.endswith("the expected date of the payment.")
+    assert "Page 2 of 4" not in blocks[0].text
+
+
+def test_pdf_join_needs_the_block_to_reach_the_previous_page(tmp_path):
+    # Page 2 is empty, so page 3 does not continue page 1's unfinished line.
+    path = make_paged_pdf(tmp_path / "gap.pdf", [
+        ["The sign-in page links to password recovery and to the help centre and"],
+        [],
+        ["invoices are stored in the Billing section of your dashboard."],
+    ])
+    blocks = extract_blocks(path)
+    assert [b.page for b in blocks] == [1, 3]

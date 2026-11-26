@@ -76,28 +76,31 @@ def _extract_pdf(path: Path) -> list[Block]:
                 raise InputFileError(f"{path.name} is password-protected and cannot be read.")
         page_texts = strip_page_furniture([page.extract_text() or "" for page in reader.pages])
         blocks: list[Block] = []
+        # Page the last block ends on. A joined block keeps its start page in
+        # Block.page, so the end page is tracked here for paragraphs that run
+        # across several pages.
+        last_end_page = 0
         for page_no, text in enumerate(page_texts, start=1):
+            first_on_page = True
             for para in rebuild_pdf_paragraphs(text):
                 para = clean_paragraph(para)
                 if not para:
                     continue
                 # A paragraph that continues across a page break: the previous
                 # page's last block did not end a sentence.
-                if blocks and blocks[-1].page == page_no - 1 and not ends_paragraph(blocks[-1].text) \
-                        and _is_first_block_of_page(blocks, page_no):
+                if first_on_page and blocks and last_end_page == page_no - 1 \
+                        and not ends_paragraph(blocks[-1].text):
                     prev = blocks.pop()
                     blocks.append(Block(f"{prev.text} {para}", prev.page))
                 else:
                     blocks.append(Block(para, page_no))
+                first_on_page = False
+                last_end_page = page_no
         return blocks
     except InputFileError:
         raise
     except (PdfReadError, ValueError, KeyError, TypeError, OSError) as exc:
         raise InputFileError(f"Could not read {path.name}: the PDF appears to be corrupt.") from exc
-
-
-def _is_first_block_of_page(blocks: list[Block], page_no: int) -> bool:
-    return not any(b.page == page_no for b in blocks)
 
 
 def _extract_docx(path: Path) -> list[Block]:
