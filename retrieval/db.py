@@ -100,8 +100,26 @@ def _describe_connect_error(exc: psycopg.OperationalError) -> str:
     return "Could not connect to PostgreSQL. Is the database running (docker compose up -d) and is POSTGRES_URL correct?"
 
 
+# True when the table, its chunker_version column, and its index all exist. It
+# reads only the catalog, so it never waits for other sessions' table locks.
+SCHEMA_READY_SQL = """
+SELECT to_regclass('document_chunks_source_id_idx') IS NOT NULL
+   AND EXISTS (SELECT 1 FROM pg_attribute
+               WHERE attrelid = to_regclass('document_chunks')
+                 AND attname = 'chunker_version' AND NOT attisdropped)
+"""
+
+
 def ensure_schema(conn: psycopg.Connection) -> None:
-    """Create the pgvector extension, the document_chunks table, and its index if missing."""
+    """Create the pgvector extension, the document_chunks table, and its index if missing.
+
+    The DDL runs only when something is missing: ALTER TABLE (the migration)
+    and CREATE INDEX take table locks even when there is nothing to do, and
+    would make every search wait behind other sessions' open transactions.
+    The statements keep IF NOT EXISTS for two first runs at the same time.
+    """
+    if conn.execute(SCHEMA_READY_SQL).fetchone()[0]:
+        return
     with conn.transaction():
         conn.execute("CREATE EXTENSION IF NOT EXISTS vector")
         conn.execute(SCHEMA_SQL)

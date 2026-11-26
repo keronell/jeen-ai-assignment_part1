@@ -7,6 +7,8 @@ from __future__ import annotations
 
 from pathlib import Path
 
+import pytest
+
 import index_documents
 import search
 from conftest import INVOICE_TEXT, PASSWORD_TEXT, make_docx, rows
@@ -159,6 +161,27 @@ def test_table_from_before_chunker_version_is_migrated(db):
         pass
     assert rows(db, "SELECT column_default, is_nullable FROM information_schema.columns "
                     "WHERE table_name = 'document_chunks' AND column_name = 'chunker_version'") == [("1", "NO")]
+
+
+@pytest.mark.parametrize("open_transaction", [
+    "SELECT count(*) FROM document_chunks",  # a search or a version check in progress
+    "INSERT INTO document_chunks (chunk_text, embedding, filename, source_id, split_strategy, "
+    "content_hash, chunk_index) VALUES ('t', array_fill(0, ARRAY[768])::vector, 'f', 's', "
+    "'fixed', 'h', 0)",  # another document being written
+])
+def test_connecting_does_not_wait_for_other_transactions(db, monkeypatch, open_transaction):
+    import psycopg
+
+    from retrieval.db import connect
+
+    with connect(db):  # the schema and its migration already exist
+        pass
+    monkeypatch.setenv("PGOPTIONS", "-c lock_timeout=2000")  # fail instead of hanging
+    with psycopg.connect(db) as other:
+        other.execute(open_transaction)  # left open: psycopg starts a transaction
+        with connect(db) as conn:
+            assert conn.execute("SELECT 1").fetchone() == (1,)
+        other.rollback()
 
 
 def test_failed_replacement_keeps_previous_version_searchable(tmp_path, db, fake_embedder, capsys):
