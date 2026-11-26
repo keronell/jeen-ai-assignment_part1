@@ -93,7 +93,8 @@ connection, so no manual SQL step is needed. `sql/init.sql` contains the same sc
 
 All configuration comes from `.env` in the project root (see `.env.example`). Real environment
 variables take precedence over `.env`. Secrets are never printed: error messages describe the
-problem without echoing the key or the connection string.
+problem without echoing the key or the connection string, and the key, the connection string and
+its password are removed from every error message, including text quoted from Gemini or PostgreSQL.
 
 | Variable | Used by | Description |
 |---|---|---|

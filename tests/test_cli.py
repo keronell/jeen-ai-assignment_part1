@@ -10,7 +10,7 @@ import search
 from conftest import PASSWORD_TEXT, make_docx
 from retrieval.cli import redact, run_cli
 from retrieval.db import source_state
-from retrieval.errors import DatabaseError, NoTextError
+from retrieval.errors import DatabaseError, EmbeddingError, NoTextError
 
 KEY = "AIzaTESTKEY-0123456789"
 URL = "postgresql://jeen:s3cret-pw@127.0.0.1:1/jeen_rag"
@@ -45,6 +45,17 @@ def test_unexpected_error_message_never_shows_secrets(secrets, capsys):
     err = capsys.readouterr().err
     assert KEY not in err and "s3cret-pw" not in err and URL not in err
     assert err == "Unexpected error (RuntimeError): key=*** url=*** pw=***\n"
+
+
+@pytest.mark.parametrize("error", [
+    EmbeddingError(f"Gemini rejected the embedding request: API key {KEY} has expired."),
+    DatabaseError("Writing chunks failed and was rolled back: password s3cret-pw rejected."),
+])
+def test_handled_error_message_never_shows_secrets(secrets, capsys, error):
+    assert run_cli(boom(error)) == error.exit_code
+    err = capsys.readouterr().err
+    assert KEY not in err and "s3cret-pw" not in err
+    assert err.startswith("Error: ") and "***" in err
 
 
 def test_keyboard_interrupt_exits_130(capsys):

@@ -31,12 +31,14 @@ def run_cli(action: Callable[[], None]) -> int:
 
     Expected failures (AppError) print their message and return their exit code.
     Ctrl+C returns 130. Anything else is reported as an unexpected error, exit 1,
-    with secrets removed from the message, instead of a raw traceback.
+    instead of a raw traceback. Secrets are removed from every message, since
+    expected errors can quote what a service said (a Gemini or PostgreSQL
+    diagnostic) and that text can contain the key or the password.
     """
     try:
         action()
     except AppError as exc:
-        print(f"Error: {exc}", file=sys.stderr)
+        print(f"Error: {redact(str(exc))}", file=sys.stderr)
         return exc.exit_code
     except KeyboardInterrupt:
         print("Interrupted.", file=sys.stderr)
