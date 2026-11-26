@@ -319,7 +319,7 @@ Top 1 result(s) for "someone deleted lots of projects, can you roll back the who
     the workspace is available again.
 ```
 
-Each section is its own passage, with its heading. The paragraph before Notifications ends in a
+A section's heading stays with its first paragraph. The paragraph before Notifications ends in a
 full-width line, so paragraph breaks are found from the gaps between lines, not from line length:
 
 ```text
@@ -469,8 +469,8 @@ Required cases from the assignment:
 - **Missing file / unsupported file type**: checked first, before reading the file (exit 4).
 - **Document with no text**: reported with a hint that it may be scanned (exit 5).
 - **Embedding failure**: every request has a 60-second timeout. Rate limits (429), server errors
-  (5xx), network errors (including a connection lost mid-request), and timeouts are retried up to 4
-  times with exponential backoff. Other errors fail immediately with a clear message (exit 6), and
+  (5xx), request timeouts (408 and client-side), and network errors (including a connection lost
+  mid-request) are retried with exponential backoff, for up to 4 attempts in total. Other errors fail immediately with a clear message (exit 6), and
   nothing is written.
 - **Database connection failure**: detected before any Gemini call (exit 7). The message never
   contains the connection string.
@@ -493,8 +493,8 @@ that share few keywords with the passage they should find. Details:
 | How do I stop my plan? | Cancelling Your Subscription ✅ | 0.724 |
 | my card was declined, what now? | What happens when a payment fails? ✅ | 0.659 |
 | can I get my money back? | How do refunds work? ✅ | 0.683 |
-| how long can I undo changes to a file? | Storage, Versions and Backups ✅ | 0.723 |
-| someone deleted lots of projects, can you roll back the whole workspace? | Backups paragraph (crosses pages 1–2) ✅ | 0.782 |
+| how long can I undo changes to a file? | Versions and backups ✅ | 0.723 |
+| someone deleted lots of projects, can you roll back the whole workspace? | Versions and backups (crosses pages 1–2) ✅ | 0.782 |
 | how many API calls am I allowed per minute? | REST API limits ✅ | 0.702 |
 | I get too many emails from the app | Notifications ✅ | 0.657 |
 | what can a guest do in a workspace? | Roles: Guest ✅ | 0.783 |
@@ -534,7 +534,7 @@ python -m pip install -r requirements-dev.txt
 python -m pytest
 ```
 
-There are 141 tests:
+There are 184 tests:
 - unit tests for cleaning, PDF paragraph rebuilding, header/footer removal, all three strategies
   (including Hebrew text), and the character cap
 - DOCX extraction of tables, merged cells, and nested tables, and a multi-page PDF with a running
@@ -564,7 +564,7 @@ retrieval/
   cli.py                  shared CLI error handling: exit codes, Ctrl+C, secret redaction
 assets/architecture.png   pipeline diagram used in this README
 docs/                     sample PDF and DOCX
-examples/                 captured output: milestone, error handling, retrieval scores
+examples/                 captured output: error handling, retrieval scores
 scripts/make_sample_docs.py  generates the sample documents
 sql/init.sql              reference schema (the scripts create it automatically)
 tests/                    pytest suite
