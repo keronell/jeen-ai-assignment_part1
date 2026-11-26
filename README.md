@@ -313,7 +313,12 @@ paragraphs, so paragraphs are rebuilt with these rules:
 - A paragraph that continues onto the next page is joined across the page break.
 
 **DOCX** paragraphs and tables are read in document order. Each table row becomes one paragraph,
-with its cells joined by ` | `. Merged cells are read once and nested tables are included. Section
+with its cells joined by ` | `. When the first row is a header row, each other row labels its cells
+with it (`Plan: Annual | Refund: None`), so a row retrieved on its own still says what its values
+mean. A first row counts as a header when Word marks it as a repeating header, or when all its
+cells are short labels (up to 4 words, no sentence punctuation) and the table has 3+ columns or
+the row is bold. A plain two-column key/value table keeps its first row as data. Merged cells are
+read once and nested tables are included. Section
 headers and footers are skipped, like PDF page furniture. Headings are detected from the `Title`
 and `Heading` paragraph styles.
 
