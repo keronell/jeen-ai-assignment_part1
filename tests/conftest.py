@@ -2,7 +2,8 @@
 
 Integration tests use a separate database (``jeen_rag_test`` on the server in
 POSTGRES_URL, or TEST_POSTGRES_URL if set) and are skipped when it is not
-reachable. Gemini is never called from the test suite.
+reachable. Each test empties it, so the session stops if it is the
+application's database. Gemini is never called from the test suite.
 """
 
 from __future__ import annotations
@@ -119,10 +120,14 @@ def fake_embedder(monkeypatch) -> FakeEmbedder:
 
 # --- environment and database --------------------------------------------
 
+def _app_db_url() -> str | None:
+    return os.getenv("POSTGRES_URL") or dotenv_values(PROJECT_ROOT / ".env").get("POSTGRES_URL")
+
+
 def _test_db_url() -> str | None:
     if os.getenv("TEST_POSTGRES_URL"):
         return os.environ["TEST_POSTGRES_URL"]
-    base = os.getenv("POSTGRES_URL") or dotenv_values(PROJECT_ROOT / ".env").get("POSTGRES_URL")
+    base = _app_db_url()
     if not base:
         return None
     params = conninfo_to_dict(base)
@@ -137,11 +142,25 @@ def env(monkeypatch):
     monkeypatch.setenv("POSTGRES_URL", "postgresql://nobody:pw@127.0.0.1:1/none")
 
 
+def is_app_database(test_url: str, app_url: str | None) -> bool:
+    """True when the test database has the application database's name.
+
+    The name alone decides, because one server can be reached under several
+    host names (localhost, 127.0.0.1, a container name).
+    """
+    if not app_url:
+        return False
+    return conninfo_to_dict(test_url).get("dbname") == conninfo_to_dict(app_url).get("dbname")
+
+
 @pytest.fixture(scope="session")
 def test_db_url() -> str:
     url = _test_db_url()
     if not url:
         pytest.skip("POSTGRES_URL is not configured")
+    if is_app_database(url, _app_db_url()):
+        pytest.exit("TEST_POSTGRES_URL names the application database from POSTGRES_URL; the tests "
+                    "empty their database, so point TEST_POSTGRES_URL at a separate one.", returncode=4)
     params = conninfo_to_dict(url)
     admin = make_conninfo(**{**params, "dbname": "postgres"})
     try:
