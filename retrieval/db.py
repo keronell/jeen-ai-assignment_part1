@@ -30,8 +30,8 @@ CREATE INDEX IF NOT EXISTS document_chunks_source_id_idx ON document_chunks (sou
 
 # Search first fetches top_k * CANDIDATE_FACTOR rows (room for one copy per
 # strategy) before removing near-duplicates, and widens the window CANDIDATE_GROWTH
-# times over while duplicates leave fewer than top_k hits. Hits sharing
-# DUPLICATE_OVERLAP of their words are duplicates.
+# times over while duplicates leave fewer than top_k hits. Hits from different
+# strategies sharing DUPLICATE_OVERLAP of their words are duplicates.
 CANDIDATE_FACTOR = 3
 CANDIDATE_GROWTH = 4
 DUPLICATE_OVERLAP = 0.6
@@ -235,23 +235,35 @@ def search(
 
 
 def drop_near_duplicates(hits: Sequence[SearchHit], threshold: float = DUPLICATE_OVERLAP) -> list[SearchHit]:
-    """Keep hits in order, skipping any that mostly repeats a better hit of the same source.
+    """Keep hits in order, skipping any that repeats a better hit of the same source.
 
-    Two hits are near-duplicates when at least ``threshold`` of the shorter
-    one's distinct words also appear in the other. This happens when one
-    document is indexed with several strategies: the paragraph chunk and the
-    fixed window over the same text would otherwise both be returned.
-    Consecutive fixed windows share only their 20-word overlap, so they are kept.
+    The same passage appears more than once when a document is indexed with
+    several strategies: the paragraph chunk and the fixed window over the same
+    text would otherwise both be returned. Hits from different strategies are
+    duplicates when at least ``threshold`` of the shorter one's distinct words
+    also appear in the other.
+
+    Chunks of one strategy are separate passages by construction, so they are
+    duplicates only when their text is identical. Similar passages with
+    different answers, such as two rows of a refund table, are both kept, and
+    so are consecutive fixed windows, which share only their 20-word overlap.
     """
     kept: list[tuple[SearchHit, set[str]]] = []
     for hit in hits:
         words = set(hit.chunk_text.lower().split())
         if not any(
-            other.source_id == hit.source_id and _overlap(words, other_words) >= threshold
+            other.source_id == hit.source_id and _is_duplicate(hit, words, other, other_words, threshold)
             for other, other_words in kept
         ):
             kept.append((hit, words))
     return [hit for hit, _ in kept]
+
+
+def _is_duplicate(hit: SearchHit, words: set[str], other: SearchHit, other_words: set[str],
+                  threshold: float) -> bool:
+    if hit.split_strategy == other.split_strategy:
+        return hit.chunk_text.split() == other.chunk_text.split()
+    return _overlap(words, other_words) >= threshold
 
 
 def _overlap(a: set[str], b: set[str]) -> float:

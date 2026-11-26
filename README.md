@@ -136,8 +136,10 @@ python search.py --query TEXT [--top-k N] [--min-score S] [--strategy NAME] [--f
 | `--filename` | Optional. Only search chunks from this file name, e.g. `billing-faq.docx`. |
 
 When a document is indexed with several strategies, the same passage exists more than once. Search
-skips a result whose words mostly (≥ 60%) repeat a higher-ranked result from the same document, so
-each passage is shown once, from the best-scoring strategy. If skipped duplicates leave fewer than
+skips a result whose words mostly (≥ 60%) repeat a higher-ranked result from the same document made
+with a different strategy, so each passage is shown once, from the best-scoring strategy. Results
+from the same strategy are skipped only when their text is identical, so similar passages with
+different answers, such as two rows of a refund table, are both shown. If skipped duplicates leave fewer than
 `--top-k` results, search looks further down the ranking, so fewer are shown only when fewer
 distinct passages match. Use `--strategy` to compare strategies.
 

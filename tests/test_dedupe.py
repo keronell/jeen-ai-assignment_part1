@@ -34,6 +34,20 @@ def test_neighbouring_fixed_windows_are_kept():
     assert [h.id for h in drop_near_duplicates(hits)] == [1, 2]
 
 
+def test_similar_rows_of_one_strategy_are_kept():
+    # Two refund-table rows share 69% of their words but give different answers.
+    annual_early = "Plan: Annual | Cancel within: 14 days of purchase | Refund: The whole annual charge"
+    annual_late = ("Plan: Annual | Cancel within: After 14 days | Refund: None; the plan stays active "
+                   "until the term ends")
+    hits = [hit(1, annual_early), hit(2, annual_late, score=0.8)]
+    assert [h.id for h in drop_near_duplicates(hits)] == [1, 2]
+
+
+def test_identical_text_within_one_strategy_is_dropped():
+    hits = [hit(1, PASSAGE), hit(2, PASSAGE, score=0.8)]
+    assert [h.id for h in drop_near_duplicates(hits)] == [1]
+
+
 def test_empty_input():
     assert drop_near_duplicates([]) == []
 
