@@ -95,6 +95,8 @@ All configuration comes from `.env` in the project root (see `.env.example`). Re
 variables take precedence over `.env`. Secrets are never printed: error messages describe the
 problem without echoing the key or the connection string, and the key, the connection string and
 its password are removed from every error message, including text quoted from Gemini or PostgreSQL.
+A value shorter than 4 characters, such as a 3-character password, is removed wherever no letter or
+digit touches it, so it does not blank out parts of ordinary words; inside a longer word it stays.
 
 | Variable | Used by | Description |
 |---|---|---|

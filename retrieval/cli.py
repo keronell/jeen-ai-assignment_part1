@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import re
 import sys
 from typing import Callable
 
@@ -50,10 +51,22 @@ def run_cli(action: Callable[[], None]) -> int:
     return 0
 
 
+# Secrets shorter than this are replaced only where they stand alone, so a
+# short password such as "abc" does not blank out part of ordinary words.
+SHORT_SECRET_CHARS = 4
+
+
 def redact(text: str) -> str:
-    """Replace the Gemini key, the PostgreSQL URL, and its password with ***."""
+    """Replace the Gemini key, the PostgreSQL URL, and its password with ***.
+
+    Secrets of SHORT_SECRET_CHARS or more are replaced wherever they appear.
+    Shorter ones are replaced wherever no letter or digit touches them.
+    """
     for secret in sorted(_secrets(), key=len, reverse=True):
-        text = text.replace(secret, "***")
+        if len(secret) >= SHORT_SECRET_CHARS:
+            text = text.replace(secret, "***")
+        else:
+            text = re.sub(rf"(?<![^\W_]){re.escape(secret)}(?![^\W_])", "***", text)
     return text
 
 
@@ -72,4 +85,4 @@ def _secrets() -> set[str]:
             values.add(str(conninfo_to_dict(url).get("password") or ""))
         except Exception:  # an unparsable URL has no password to extract
             pass
-    return {v for v in values if len(v) >= 4}  # never blank out short, common substrings
+    return {v for v in values if v}
