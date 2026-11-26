@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import docx
+import pytest
 
 from retrieval.extract import extract_blocks
 
@@ -283,3 +284,35 @@ def test_lines_batched_into_one_fragment_get_no_invented_positions():
     assert lines.ys[:3] == [700, 688, 676] and lines.ys[3:6] == [None, None, None]
     # Without invented positions, no false 36-point gap splits the paragraph.
     assert len(extract._page_paragraphs(lines, set())) == 1
+
+
+def test_row_that_starts_later_in_the_grid_keeps_its_labels_aligned(tmp_path):
+    # Word can omit a row's leading cells (w:gridBefore); python-docx then returns only the cells present.
+    from docx.oxml import OxmlElement
+    from docx.oxml.ns import qn
+
+    document = docx.Document()
+    table = add_table(document, [["Plan", "Storage", "Price"], ["Starter", "10 GB", "$5"], ["", "100 GB", "$10"]])
+    tr = table.rows[2]._tr
+    tr.remove(tr.tc_lst[0])
+    grid_before = OxmlElement("w:gridBefore")
+    grid_before.set(qn("w:val"), "1")
+    tr.get_or_add_trPr().insert(0, grid_before)
+    assert [b.text for b in extract_blocks(save(document, tmp_path))] == [
+        "Plan: Starter | Storage: 10 GB | Price: $5", "Storage: 100 GB | Price: $10",
+    ]
+
+
+@pytest.mark.parametrize("value", ["0", "false", "off"])
+def test_repeating_header_marker_switched_off_is_not_a_header(tmp_path, value):
+    from docx.oxml import OxmlElement
+    from docx.oxml.ns import qn
+
+    document = docx.Document()
+    table = add_table(document, [["Refund window", "14 days"], ["Support hours", "08:00 to 20:00"]])
+    marker = OxmlElement("w:tblHeader")
+    marker.set(qn("w:val"), value)
+    table.rows[0]._tr.get_or_add_trPr().append(marker)
+    assert [b.text for b in extract_blocks(save(document, tmp_path))] == [
+        "Refund window | 14 days", "Support hours | 08:00 to 20:00",
+    ]

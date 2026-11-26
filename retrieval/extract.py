@@ -226,9 +226,13 @@ def _docx_blocks(container) -> Iterator[Block]:
 
 
 def _row_cells(row) -> list[tuple[int, str]]:
-    """(grid column, text) for each distinct cell of a table row."""
+    """(grid column, text) for each distinct cell of a table row.
+
+    A row can start later in the grid (``w:gridBefore``); ``row.cells`` holds
+    only the cells present, so counting starts at the row's first grid column.
+    """
     cells, seen = [], set()
-    for col, cell in enumerate(row.cells):
+    for col, cell in enumerate(row.cells, start=row.grid_cols_before):
         if id(cell._tc) in seen:  # a merged cell is returned once per grid column
             continue
         seen.add(id(cell._tc))
@@ -238,12 +242,15 @@ def _row_cells(row) -> list[tuple[int, str]]:
 
 # A first-row cell longer than this, or ending a sentence, is data, not a column label.
 HEADER_CELL_MAX_WORDS = 4
+# OOXML on/off values that switch a property off (ST_OnOff); no w:val means on.
+_OFF_VALUES = {"0", "false", "off"}
 
 
 def _is_header_row(row, cells: list[tuple[int, str]]) -> bool:
     """True if a table's first row labels its columns.
 
-    Either Word marks it as a repeating header row, or every cell is a short
+    Either Word marks it as a repeating header row (a ``w:tblHeader`` that is
+    not switched off with a false ``w:val``), or every cell is a short
     label (filled, at most HEADER_CELL_MAX_WORDS words, without sentence
     punctuation) and the row looks like a header: the table has three or more
     columns, or the row is bold. A two-column key/value table ("Refund window |
@@ -253,7 +260,8 @@ def _is_header_row(row, cells: list[tuple[int, str]]) -> bool:
     from docx.oxml.ns import qn
 
     tr_pr = row._tr.trPr
-    if tr_pr is not None and tr_pr.find(qn("w:tblHeader")) is not None:
+    marker = tr_pr.find(qn("w:tblHeader")) if tr_pr is not None else None
+    if marker is not None and (marker.get(qn("w:val")) or "true").lower() not in _OFF_VALUES:
         return True
     labels = bool(cells) and all(
         text and len(text.split()) <= HEADER_CELL_MAX_WORDS and not ends_paragraph(text)
