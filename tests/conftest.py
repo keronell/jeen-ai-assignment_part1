@@ -179,18 +179,28 @@ def is_app_database(test_url: str, app_url: str | None) -> bool:
     return test_db == app_db
 
 
+def create_test_database(url: str, app_url: str | None) -> None:
+    """Create the test database if it does not exist yet.
+
+    It is not created when it would be the application's database (an app URL
+    is configured and names it); the guard in ``test_db_url`` then stops the
+    session. Raises psycopg.OperationalError when the server is unreachable.
+    """
+    name = resolved_dbname(url)
+    admin = make_conninfo(**{**conninfo_to_dict(url), "dbname": "postgres"})
+    with psycopg.connect(admin, autocommit=True, connect_timeout=3) as conn:
+        exists = conn.execute("SELECT 1 FROM pg_database WHERE datname = %s", (name,)).fetchone()
+        if not exists and (not app_url or name != resolved_dbname(app_url)):
+            conn.execute(f'CREATE DATABASE "{name}"')
+
+
 @pytest.fixture(scope="session")
 def test_db_url() -> str:
     url = _test_db_url()
     if not url:
         pytest.skip("POSTGRES_URL is not configured")
-    name = resolved_dbname(url)
-    admin = make_conninfo(**{**conninfo_to_dict(url), "dbname": "postgres"})
     try:
-        with psycopg.connect(admin, autocommit=True, connect_timeout=3) as conn:
-            exists = conn.execute("SELECT 1 FROM pg_database WHERE datname = %s", (name,)).fetchone()
-            if not exists and name != resolved_dbname(_app_db_url() or url):
-                conn.execute(f'CREATE DATABASE "{name}"')
+        create_test_database(url, _app_db_url())
     except psycopg.OperationalError:
         pytest.skip("PostgreSQL is not reachable; start it with `docker compose up -d`")
     if is_app_database(url, _app_db_url()):
