@@ -28,9 +28,12 @@ CREATE INDEX IF NOT EXISTS document_chunks_source_id_idx ON document_chunks (sou
 """
 
 
-# Search fetches top_k * CANDIDATE_FACTOR rows (one per strategy) before removing
-# near-duplicates; hits sharing DUPLICATE_OVERLAP of their words are duplicates.
+# Search first fetches top_k * CANDIDATE_FACTOR rows (room for one copy per
+# strategy) before removing near-duplicates, and widens the window CANDIDATE_GROWTH
+# times over while duplicates leave fewer than top_k hits. Hits sharing
+# DUPLICATE_OVERLAP of their words are duplicates.
 CANDIDATE_FACTOR = 3
+CANDIDATE_GROWTH = 4
 DUPLICATE_OVERLAP = 0.6
 
 
@@ -201,13 +204,17 @@ def search(
 
     Returns at most ``top_k`` hits, best first. Hits below ``min_score`` are
     dropped, and so are near-duplicates (see ``drop_near_duplicates``), e.g. the
-    same passage indexed with several strategies. Extra candidates are fetched
-    so that removing duplicates does not shrink the result list.
+    same passage indexed with several strategies. Fewer than ``top_k`` hits are
+    returned only when the matching rows hold fewer distinct passages: when
+    duplicates crowd the candidate window, it is widened and the query rerun.
     """
     from pgvector import Vector
 
     where, params = _filters(strategy, filename)
     qv = Vector(list(query_vector))
+    if min_score is not None:
+        where += (" AND " if where else " WHERE ") + "1 - (embedding <=> %s) >= %s"
+        params = [*params, qv, min_score]
     sql = f"""
         SELECT id, filename, source_id, split_strategy, chunk_index, page_number, chunk_text,
                1 - (embedding <=> %s) AS similarity
@@ -215,14 +222,16 @@ def search(
         ORDER BY embedding <=> %s, id
         LIMIT %s
     """
-    try:
-        rows = conn.execute(sql, [qv, *params, qv, top_k * CANDIDATE_FACTOR]).fetchall()
-    except psycopg.Error as exc:
-        raise DatabaseError("Similarity search query failed.") from exc
-    hits = [SearchHit(*row) for row in rows]
-    if min_score is not None:
-        hits = [h for h in hits if h.similarity >= min_score]
-    return drop_near_duplicates(hits)[:top_k]
+    limit = top_k * CANDIDATE_FACTOR
+    while True:
+        try:
+            rows = conn.execute(sql, [qv, *params, qv, limit]).fetchall()
+        except psycopg.Error as exc:
+            raise DatabaseError("Similarity search query failed.") from exc
+        hits = drop_near_duplicates([SearchHit(*row) for row in rows])
+        if len(hits) >= top_k or len(rows) < limit:  # enough, or every matching row seen
+            return hits[:top_k]
+        limit *= CANDIDATE_GROWTH
 
 
 def drop_near_duplicates(hits: Sequence[SearchHit], threshold: float = DUPLICATE_OVERLAP) -> list[SearchHit]:
