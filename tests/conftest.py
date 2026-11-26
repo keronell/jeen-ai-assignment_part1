@@ -8,6 +8,7 @@ application's database. Gemini is never called from the test suite.
 
 from __future__ import annotations
 
+import getpass
 import hashlib
 import os
 import random
@@ -142,15 +143,40 @@ def env(monkeypatch):
     monkeypatch.setenv("POSTGRES_URL", "postgresql://nobody:pw@127.0.0.1:1/none")
 
 
-def is_app_database(test_url: str, app_url: str | None) -> bool:
-    """True when the test database has the application database's name.
+def resolved_dbname(url: str) -> str:
+    """The database a connection string reaches, filling gaps the way libpq does.
 
-    The name alone decides, because one server can be reached under several
-    host names (localhost, 127.0.0.1, a container name).
+    A URL without a database name uses PGDATABASE, then the user name (from the
+    URL, PGUSER, or the operating-system user).
+    """
+    params = conninfo_to_dict(url)
+    return (params.get("dbname") or os.getenv("PGDATABASE") or params.get("user")
+            or os.getenv("PGUSER") or getpass.getuser())
+
+
+def _connected_dbname(url: str) -> str | None:
+    """Name of the database a connection to ``url`` really opens, or None if it cannot connect."""
+    try:
+        with psycopg.connect(url, connect_timeout=3) as conn:
+            return conn.execute("SELECT current_database()").fetchone()[0]
+    except psycopg.OperationalError:
+        return None
+
+
+def is_app_database(test_url: str, app_url: str | None) -> bool:
+    """True when the test connection would open the application's database.
+
+    The databases both connections really open are compared, so defaults that
+    libpq fills in (PGDATABASE, the user name) are accounted for. When the
+    application database cannot be reached, the names libpq would use are
+    compared instead. Only names are compared, because one server can be reached
+    under several host names (localhost, 127.0.0.1, a container name).
     """
     if not app_url:
         return False
-    return conninfo_to_dict(test_url).get("dbname") == conninfo_to_dict(app_url).get("dbname")
+    app_db = _connected_dbname(app_url) or resolved_dbname(app_url)
+    test_db = _connected_dbname(test_url) or resolved_dbname(test_url)
+    return test_db == app_db
 
 
 @pytest.fixture(scope="session")
@@ -158,18 +184,18 @@ def test_db_url() -> str:
     url = _test_db_url()
     if not url:
         pytest.skip("POSTGRES_URL is not configured")
-    if is_app_database(url, _app_db_url()):
-        pytest.exit("TEST_POSTGRES_URL names the application database from POSTGRES_URL; the tests "
-                    "empty their database, so point TEST_POSTGRES_URL at a separate one.", returncode=4)
-    params = conninfo_to_dict(url)
-    admin = make_conninfo(**{**params, "dbname": "postgres"})
+    name = resolved_dbname(url)
+    admin = make_conninfo(**{**conninfo_to_dict(url), "dbname": "postgres"})
     try:
         with psycopg.connect(admin, autocommit=True, connect_timeout=3) as conn:
-            exists = conn.execute("SELECT 1 FROM pg_database WHERE datname = %s", (params["dbname"],)).fetchone()
-            if not exists:
-                conn.execute(f'CREATE DATABASE "{params["dbname"]}"')
+            exists = conn.execute("SELECT 1 FROM pg_database WHERE datname = %s", (name,)).fetchone()
+            if not exists and name != resolved_dbname(_app_db_url() or url):
+                conn.execute(f'CREATE DATABASE "{name}"')
     except psycopg.OperationalError:
         pytest.skip("PostgreSQL is not reachable; start it with `docker compose up -d`")
+    if is_app_database(url, _app_db_url()):
+        pytest.exit("The test database is the application database from POSTGRES_URL; the tests "
+                    "empty their database, so point TEST_POSTGRES_URL at a separate one.", returncode=4)
     return url
 
 

@@ -547,7 +547,9 @@ There are 184 tests:
 
 Gemini is never called from the tests. The integration tests skip automatically if PostgreSQL
 is not running. They empty their database before each test, so `TEST_POSTGRES_URL` can point them
-at another database, but the suite stops instead of running against the one in `POSTGRES_URL`.
+at another database, but the suite stops instead of running against the one `POSTGRES_URL` opens
+(compared by the database each connection really reaches, so `PGDATABASE` and other libpq defaults
+count).
 
 ## Project structure
 
