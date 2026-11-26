@@ -534,15 +534,17 @@ python -m pip install -r requirements-dev.txt
 python -m pytest
 ```
 
-There are 196 tests:
+There are 203 tests:
 - unit tests for cleaning, PDF paragraph rebuilding, header/footer removal, all three strategies
   (including Hebrew text), the character cap, and the page each chunk starts on
 - DOCX extraction of tables, merged cells, and nested tables, and a multi-page PDF with a running
   header and footer
 - the Gemini client's timeout, retries, batching progress, and response checks, with a fake client
 - every error path in both CLIs, including unexpected errors, Ctrl+C, and secret redaction
+- the guard that keeps the tests away from the application database
 - search near-duplicate removal and `--min-score` validation
-- integration tests for versioning, rollback, concurrent runs for one document, search, and that
+- integration tests for versioning, rollback, concurrent and out-of-date runs for one document,
+  re-indexing rows from an older chunker, search, and that
   no transaction stays open while embedding, using a separate `jeen_rag_test` database on the same
   server
 
