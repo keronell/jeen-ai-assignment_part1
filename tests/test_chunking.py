@@ -106,7 +106,43 @@ def test_sentence_longer_than_target_becomes_its_own_chunk():
 
 def test_sentence_page_is_page_of_first_sentence():
     chunks = sentence_chunks([Block("First page text.", 1), Block("Second page text.", 2)])
-    assert chunks == [Chunk("First page text. Second page text.", 1)]
+    assert chunks == [Chunk("First page text. Second page text.", 1, ((17, 2),))]
+
+
+# --- pages of chunks cut from a paragraph that crosses a page break ------
+
+# A paragraph that starts on page 1 and continues on page 2 after 130 words.
+CROSSING = Block(words(130) + " " + words(100, start=131), 1, page_breaks=((len(words(130)) + 1, 2),))
+
+
+def test_fixed_window_reports_the_page_its_first_word_is_on():
+    chunks = fixed_chunks([CROSSING])
+    assert [c.page for c in chunks] == [1, 1, 2]  # windows start at words 1, 101 and 201
+    assert chunks[1].page_at(chunks[1].text.index("w131")) == 2
+
+
+def test_sentence_group_reports_the_page_its_first_sentence_is_on():
+    page1 = " ".join(f"Page one sentence {i}." for i in range(30))  # 120 words
+    page2 = " ".join(f"Page two sentence {i}." for i in range(5))
+    block = Block(f"{page1} {page2}", 1, page_breaks=((len(page1) + 1, 2),))
+    chunks = sentence_chunks([block])
+    assert [c.page for c in chunks] == [1, 2]
+    assert chunks[1].text.startswith("Page two")
+
+
+def test_character_cap_pieces_report_their_own_page():
+    first, second = "x " * 500, "y " * 500  # 1,999 characters: two pieces
+    chunk = Chunk(f"{first.strip()} {second.strip()}", 4, ((len(first), 5),))
+    pieces = enforce_max_chars([chunk], 1500)
+    assert [p.page for p in pieces] == [4, 5]
+    assert pieces[0].page_breaks == ((len(first), 5),) and pieces[1].page_breaks == ()
+
+
+def test_paragraph_chunk_keeps_the_page_breaks_of_its_parts():
+    heading = Block("Backups", 1, heading=True)
+    chunks = paragraph_chunks([heading, CROSSING])
+    assert chunks[0].page == 1
+    assert chunks[0].page_breaks == ((len("Backups ") + len(words(130)) + 1, 2),)
 
 
 

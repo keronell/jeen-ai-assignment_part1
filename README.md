@@ -383,7 +383,9 @@ paragraphs, so paragraphs are rebuilt with these rules:
   of each page are checked: a line that is just a page number (`3`, `Page 3 of 10`, `- 3 -`) is
   dropped, and in documents of 3+ pages so is a line that repeats at a page edge on at least 60% of
   pages, ignoring digits (so `Page 3` matches `Page 4`).
-- A paragraph that continues onto the next page is joined across the page break.
+- A paragraph that continues onto the next page is joined across the page break. The offset where
+  each page starts is kept, so a chunk that begins partway through it, such as a `fixed` window,
+  reports the page its own first words are on.
 
 **DOCX** paragraphs and tables are read in document order. Each table row becomes one paragraph,
 with its cells joined by ` | `. When the first row is a header row, each other row labels its cells

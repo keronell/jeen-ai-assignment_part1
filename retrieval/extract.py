@@ -29,14 +29,31 @@ logging.getLogger("pypdf").setLevel(logging.ERROR)
 class Block:
     """One paragraph of source text.
 
-    ``page`` is 1-based for PDFs and None for DOCX. ``heading`` is True when the
-    source marks the paragraph as a title or heading (DOCX styles); PDF headings
-    are already joined to their section by paragraph rebuilding.
+    ``page`` is the 1-based PDF page the text starts on, and None for DOCX.
+    ``page_breaks`` lists ``(offset, page)`` for each later page a PDF paragraph
+    continues onto: the character offset in ``text`` where that page's text
+    starts. ``heading`` is True when the source marks the paragraph as a title
+    or heading (DOCX styles); PDF headings are already joined to their section
+    by paragraph rebuilding.
     """
 
     text: str
     page: int | None
     heading: bool = False
+    page_breaks: tuple[tuple[int, int], ...] = ()
+
+    def page_at(self, offset: int) -> int | None:
+        """Page of the character at ``offset`` in ``text``."""
+        return page_at(self.page, self.page_breaks, offset)
+
+
+def page_at(page: int | None, page_breaks: tuple[tuple[int, int], ...], offset: int) -> int | None:
+    """Page of the character at ``offset``, given the start page and the later pages' offsets."""
+    for start, later_page in page_breaks:
+        if start > offset:
+            break
+        page = later_page
+    return page
 
 
 def validate_input_path(path: Path) -> None:
@@ -99,7 +116,8 @@ def _extract_pdf(path: Path) -> list[Block]:
                 if first_on_page and blocks and last_end_page == page_no - 1 \
                         and not ends_paragraph(blocks[-1].text):
                     prev = blocks.pop()
-                    blocks.append(Block(f"{prev.text} {para}", prev.page))
+                    breaks = (*prev.page_breaks, (len(prev.text) + 1, page_no))
+                    blocks.append(Block(f"{prev.text} {para}", prev.page, page_breaks=breaks))
                 else:
                     blocks.append(Block(para, page_no))
                 first_on_page = False
