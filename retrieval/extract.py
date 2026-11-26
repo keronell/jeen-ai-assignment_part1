@@ -139,13 +139,24 @@ def _page_lines(page) -> _PageLines:
         return _PageLines(lines, None, None)  # layout cannot be matched to the lines
     ys: list[float | None] = [None] * len(raw_lines)
     sizes: list[float | None] = [None] * len(raw_lines)
+    # A fragment reports one position. When it holds text for several lines
+    # (some PDFs draw many lines in one text operation), the lines' own
+    # baselines are unknown, so they stay unknown rather than share one value.
+    unknown: set[int] = set()
     line_no = 0
     for fragment, y, size in fragments:
+        filled = []
         for k, piece in enumerate(fragment.split("\n")):
             if k:
                 line_no += 1
-            if piece.strip() and ys[line_no] is None:  # a line sits where its first text is
-                ys[line_no], sizes[line_no] = y, size or None
+            if piece.strip():
+                filled.append(line_no)
+        if len(filled) > 1:
+            unknown.update(filled)
+        elif filled and ys[filled[0]] is None:  # a line sits where its first text is
+            ys[filled[0]], sizes[filled[0]] = y, size or None
+    for i in unknown:
+        ys[i] = sizes[i] = None
     return _PageLines(lines, ys, sizes)
 
 
