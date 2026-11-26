@@ -127,6 +127,40 @@ def test_run_that_read_an_older_version_does_not_replace_a_newer_one(tmp_path, d
     assert [r[0] for r in remaining] == [PASSWORD_TEXT, "Invoices now live under Settings, then Billing, then History."]
 
 
+def test_rows_from_an_older_chunker_are_reindexed(tmp_path, db, fake_embedder, capsys):
+    from retrieval.config import CHUNKER_VERSION
+
+    path = make_docx(tmp_path / "guide.docx", [PASSWORD_TEXT, INVOICE_TEXT])
+    assert index(path, "paragraph", tmp_path) == 0
+    assert index(path, "fixed", tmp_path) == 0
+    rows(db, "UPDATE document_chunks SET chunker_version = 1 RETURNING 1")  # as if written before
+    calls = fake_embedder.total_calls
+
+    assert index(path, "paragraph", tmp_path) == 0
+    out = capsys.readouterr().out
+    assert "Already indexed" not in out and "Replaced 2 chunk(s)" in out
+    assert fake_embedder.total_calls == calls + 1
+    versions = rows(db, "SELECT split_strategy, chunker_version, count(*) FROM document_chunks "
+                        "GROUP BY 1, 2 ORDER BY 1")
+    assert versions == [("fixed", 1, 1), ("paragraph", CHUNKER_VERSION, 2)]  # fixed waits for its own run
+
+    assert index(path, "paragraph", tmp_path) == 0
+    assert "Already indexed" in capsys.readouterr().out
+
+
+def test_table_from_before_chunker_version_is_migrated(db):
+    import psycopg
+
+    from retrieval.db import connect
+
+    with psycopg.connect(db, autocommit=True) as conn:
+        conn.execute("ALTER TABLE document_chunks DROP COLUMN chunker_version")
+    with connect(db):
+        pass
+    assert rows(db, "SELECT column_default, is_nullable FROM information_schema.columns "
+                    "WHERE table_name = 'document_chunks' AND column_name = 'chunker_version'") == [("1", "NO")]
+
+
 def test_failed_replacement_keeps_previous_version_searchable(tmp_path, db, fake_embedder, capsys):
     path = make_docx(tmp_path / "guide.docx", [PASSWORD_TEXT, INVOICE_TEXT])
     assert index(path, "paragraph", tmp_path) == 0

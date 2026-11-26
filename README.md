@@ -424,6 +424,7 @@ One row per chunk, in the `document_chunks` table:
 | `content_hash` | `text` | SHA-256 of the file bytes |
 | `chunk_index` | `integer` | Zero-based position within the document |
 | `page_number` | `integer`, nullable | PDF page where the chunk starts; empty for DOCX |
+| `chunker_version` | `integer`, default `1` | Version of the extraction and chunking code that made the chunk; see below |
 
 All columns except `page_number` are `NOT NULL`. There is a unique constraint on
 `(source_id, split_strategy, chunk_index)` and an index on `source_id`.
@@ -443,6 +444,7 @@ Each source has exactly one current version, identified by its content hash:
 |---|---|
 | Same file, same strategy already indexed | Skipped: "Already indexed". No Gemini calls. |
 | Same file, new strategy | The new strategy's chunks are added; strategies coexist for comparison. |
+| Same file and strategy, made by an older chunker | That strategy is re-indexed: its old rows are replaced by chunks from the current code. |
 | File changed (new hash) | All rows of the old version, **for every strategy**, are deleted and the new chunks inserted in the same transaction. Search never returns passages from an old version. Re-index other strategies if needed. |
 
 Every document is written in a **single transaction**. If any step fails, nothing changes and the

@@ -12,6 +12,7 @@ CREATE TABLE IF NOT EXISTS document_chunks (
     content_hash   text        NOT NULL,
     chunk_index    integer     NOT NULL,
     page_number    integer,
+    chunker_version integer    NOT NULL DEFAULT 1,
     UNIQUE (source_id, split_strategy, chunk_index)
 );
 CREATE INDEX IF NOT EXISTS document_chunks_source_id_idx ON document_chunks (source_id);
