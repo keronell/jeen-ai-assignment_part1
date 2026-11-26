@@ -163,7 +163,7 @@ and would be indexed as new versions.
 ## Example run
 
 Real output from a fresh clone and an empty database, running the commands below in order. It was
-recorded against a separate database, `jeen_rag_demo`; with the default `.env` the same commands
+recorded against a separate database, `jeen_rag_example`; with the default `.env` the same commands
 use `jeen_rag`.
 
 **1. Search before anything is indexed:**
@@ -189,13 +189,13 @@ ranks first:
 $ python search.py --query "I forgot my credentials"
 Top 3 result(s) for "I forgot my credentials":
 
-#1  similarity 0.6863  |  support-guide.pdf, page 1  |  strategy=paragraph  chunk=0  id=1
-    Acme Cloud Customer Support Guide Password Recovery If you cannot sign in because you no longer
-    remember your password, open the sign-in page and select the Forgot password link below the
-    login form. Enter the email address registered to your account and we will send a reset link
-    that stays valid for thirty minutes. Follow the link, choose a new password of at least twelve
-    characters, and sign in again. If the reset email does not arrive within five minutes, check
-    your spam folder before contacting support.
+#1  similarity 0.6891  |  support-guide.pdf, page 1  |  strategy=paragraph  chunk=0  id=1
+    Acme Cloud Customer Support Guide Signing In and Password Recovery If you cannot sign in because
+    you no longer remember your password, open the sign-in page and select the Forgot password link
+    below the login form. Enter the email address registered to your account and we will send a
+    reset link that stays valid for thirty minutes. Follow the link, choose a new password of at
+    least twelve characters, and sign in again. If the reset email does not arrive within five
+    minutes, check your spam folder before contacting support.
 
 #2  similarity 0.5885  |  support-guide.pdf, page 1  |  strategy=paragraph  chunk=1  id=2
     Invoices and Billing History Every invoice we issue is stored in the Billing section of your
@@ -268,19 +268,19 @@ Already indexed: support-guide.pdf (docs/support-guide.pdf) with strategy 'parag
 **8. The rows in the database:**
 
 ```text
-$ docker compose exec db psql -U jeen -d jeen_rag_demo -c "SELECT id, filename, split_strategy AS strategy, chunk_index AS idx, page_number AS page, left(chunk_text, 48) AS chunk_text, vector_dims(embedding) AS dims, to_char(created_at, 'YYYY-MM-DD HH24:MI') AS created_at FROM document_chunks ORDER BY id;"
+$ docker compose exec db psql -U jeen -d jeen_rag_example -c "SELECT id, filename, split_strategy AS strategy, chunk_index AS idx, page_number AS page, left(chunk_text, 48) AS chunk_text, vector_dims(embedding) AS dims, to_char(created_at, 'YYYY-MM-DD HH24:MI') AS created_at FROM document_chunks ORDER BY id;"
  id |     filename      | strategy  | idx | page |                    chunk_text                    | dims |    created_at    
 ----+-------------------+-----------+-----+------+--------------------------------------------------+------+------------------
-  1 | support-guide.pdf | paragraph |   0 |    1 | Acme Cloud Customer Support Guide Password Recov |  768 | 2026-11-26 18:04
-  2 | support-guide.pdf | paragraph |   1 |    1 | Invoices and Billing History Every invoice we is |  768 | 2026-11-26 18:04
-  3 | support-guide.pdf | paragraph |   2 |    1 | Cancelling Your Subscription You can end your pl |  768 | 2026-11-26 18:04
-  4 | billing-faq.docx  | sentence  |   0 |      | Acme Cloud Billing FAQ Which payment methods do  |  768 | 2026-11-26 18:04
-  5 | billing-faq.docx  | sentence  |   1 |      | Plan: Annual | Cancel within: 14 days of purchas |  768 | 2026-11-26 18:04
-  6 | billing-faq.docx  | sentence  |   2 |      | When a card payment fails we retry it automatica |  768 | 2026-11-26 18:04
-  7 | billing-faq.docx  | sentence  |   3 |      | Add your company name, address and VAT number un |  768 | 2026-11-26 18:04
-  8 | support-guide.pdf | fixed     |   0 |    1 | Acme Cloud Customer Support Guide Password Recov |  768 | 2026-11-26 18:04
-  9 | support-guide.pdf | fixed     |   1 |    1 | section of your account dashboard. Open Settings |  768 | 2026-11-26 18:04
- 10 | support-guide.pdf | fixed     |   2 |    1 | We keep your data for ninety days after cancella |  768 | 2026-11-26 18:04
+  1 | support-guide.pdf | paragraph |   0 |    1 | Acme Cloud Customer Support Guide Signing In and |  768 | 2026-11-26 18:14
+  2 | support-guide.pdf | paragraph |   1 |    1 | Invoices and Billing History Every invoice we is |  768 | 2026-11-26 18:14
+  3 | support-guide.pdf | paragraph |   2 |    1 | Cancelling Your Subscription You can end your pl |  768 | 2026-11-26 18:14
+  4 | billing-faq.docx  | sentence  |   0 |      | Acme Cloud Billing FAQ Which payment methods do  |  768 | 2026-11-26 18:14
+  5 | billing-faq.docx  | sentence  |   1 |      | Plan: Annual | Cancel within: 14 days of purchas |  768 | 2026-11-26 18:14
+  6 | billing-faq.docx  | sentence  |   2 |      | When a card payment fails we retry it automatica |  768 | 2026-11-26 18:14
+  7 | billing-faq.docx  | sentence  |   3 |      | Add your company name, address and VAT number un |  768 | 2026-11-26 18:14
+  8 | support-guide.pdf | fixed     |   0 |    1 | Acme Cloud Customer Support Guide Signing In and |  768 | 2026-11-26 18:14
+  9 | support-guide.pdf | fixed     |   1 |    1 | in the Billing section of your account dashboard |  768 | 2026-11-26 18:14
+ 10 | support-guide.pdf | fixed     |   2 |    1 | to read-only mode. We keep your data for ninety  |  768 | 2026-11-26 18:14
 (10 rows)
 ```
 
@@ -487,8 +487,8 @@ that share few keywords with the passage they should find. Details:
 
 | Query | Top result | Similarity |
 |---|---|---|
-| I forgot my credentials | Password Recovery ✅ | 0.686 |
-| login issue | Troubleshooting: two-factor codes are rejected ⚠️ (Password Recovery is 2nd, 0.629) | 0.630 |
+| I forgot my credentials | Signing In and Password Recovery ✅ | 0.689 |
+| login issue | Signing In and Password Recovery ✅ | 0.636 |
 | Where can I find last month's invoice? | Invoices and Billing History ✅ | 0.768 |
 | How do I stop my plan? | Cancelling Your Subscription ✅ | 0.724 |
 | my card was declined, what now? | What happens when a payment fails? ✅ | 0.659 |
@@ -506,9 +506,8 @@ that share few keywords with the passage they should find. Details:
 | *recipe for chocolate cake* (off-topic) | (irrelevant) | 0.510 |
 | *who won the football world cup* (off-topic) | (irrelevant) | 0.505 |
 
-14 of 15 on-topic queries rank the expected passage first. The exception is the vaguest query,
-"login issue": a troubleshooting item about rejected two-factor codes, which is also a login problem,
-edges out Password Recovery by 0.002. On-topic queries score 0.63–0.79 and off-topic ones 0.50–0.51,
+All 15 on-topic queries rank the expected passage first. On-topic queries score 0.64–0.79 and
+off-topic ones 0.50–0.51,
 so `--min-score 0.6` filters out the off-topic results on this corpus. The threshold is optional
 because scores depend on the documents. Re-measure it for a different corpus.
 

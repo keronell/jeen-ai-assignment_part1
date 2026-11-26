@@ -14,7 +14,7 @@ from retrieval.clean import (
 
 # Raw pypdf output for docs/support-guide.pdf, page 1 (captured verbatim).
 SUPPORT_GUIDE_RAW = (
-    "Acme Cloud Customer Support Guide\nPassword Recovery\nIf you cannot sign in because you no "
+    "Acme Cloud Customer Support Guide\nSigning In and Password Recovery\nIf you cannot sign in because you no "
     "longer remember your password, open the sign-in page and\nselect the Forgot password link "
     "below the login form. Enter the email address registered to your\naccount and we will send "
     "a reset link that stays valid for thirty minutes. Follow the link, choose a\nnew password of "
@@ -35,7 +35,7 @@ SUPPORT_GUIDE_RAW = (
 def test_rebuild_support_guide_gives_three_sections_with_headings():
     paragraphs = rebuild_pdf_paragraphs(SUPPORT_GUIDE_RAW)
     assert len(paragraphs) == 3
-    assert paragraphs[0].startswith("Acme Cloud Customer Support Guide Password Recovery If you")
+    assert paragraphs[0].startswith("Acme Cloud Customer Support Guide Signing In and Password Recovery If you")
     assert paragraphs[0].endswith("before contacting support.")
     assert paragraphs[1].startswith("Invoices and Billing History Every invoice")
     assert paragraphs[2].startswith("Cancelling Your Subscription You can end")

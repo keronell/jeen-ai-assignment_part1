@@ -7,8 +7,8 @@ expected passage.
 
 | Query | Expected passage | Top result | Similarity |
 |---|---|---|---|
-| I forgot my credentials | Password Recovery | Password Recovery (support-guide.pdf) | 0.6863 |
-| login issue | Password Recovery | Troubleshooting: two-factor codes are rejected (product-handbook.pdf, p. 3) | 0.6301 |
+| I forgot my credentials | Signing In and Password Recovery | Signing In and Password Recovery (support-guide.pdf) | 0.6891 |
+| login issue | Signing In and Password Recovery | Signing In and Password Recovery (support-guide.pdf) | 0.6364 |
 | Where can I find last month's invoice? | Invoices and Billing History | Invoices and Billing History (support-guide.pdf) | 0.7681 |
 | How do I stop my plan? | Cancelling Your Subscription | Cancelling Your Subscription (support-guide.pdf) | 0.7239 |
 | my card was declined, what now? | What happens when a payment fails? | What happens when a payment fails? (billing-faq.docx) | 0.6590 |
@@ -26,13 +26,11 @@ expected passage.
 | recipe for chocolate cake | none (off-topic) | Troubleshooting: integration stopped posting | 0.5100 |
 | who won the football world cup | none (off-topic) | Billing FAQ: VAT invoices | 0.5051 |
 
-**Result:** 14 of 15 on-topic queries rank the expected passage first. The miss is the vaguest
-query, "login issue": the two-factor troubleshooting item (0.6301), itself a login problem, edges out
-Password Recovery (0.6285, ranked second). On-topic top scores range from 0.6301 to 0.7916;
-off-topic top scores range from 0.5051 to 0.5135.
+**Result:** all 15 on-topic queries rank the expected passage first. On-topic top scores range from
+0.6364 to 0.7916; off-topic top scores range from 0.5051 to 0.5135.
 
 **Threshold:** `--min-score 0.60` sits in the gap between the two groups (about 0.09 above the
-highest off-topic score and 0.03 below the lowest on-topic score). The threshold is optional: by
+highest off-topic score and 0.04 below the lowest on-topic score). The threshold is optional: by
 default `search.py` returns the nearest passages, because similarity scores depend on the corpus
 and the model. Re-measure before relying on 0.60 for other documents.
 

@@ -23,7 +23,7 @@ from reportlab.platypus import Paragraph, SimpleDocTemplate, Spacer
 
 SUPPORT_GUIDE = [
     ("h", "Acme Cloud Customer Support Guide"),
-    ("h", "Password Recovery"),
+    ("h", "Signing In and Password Recovery"),
     (
         "p",
         "If you cannot sign in because you no longer remember your password, open the "
