@@ -281,14 +281,15 @@ Live runs of every error case, with real exit codes, are in
 ## Chunking strategies
 
 All strategies keep source order. After chunking, any passage longer than **1,500 characters** is
-split further, preferring a whitespace boundary. Text with no whitespace, such as a long URL, is cut
+split further, preferring a whitespace boundary. The `sentence` strategy already keeps its chunks
+within the cap at sentence or clause boundaries, so this step never cuts its sentences. Text with no whitespace, such as a long URL, is cut
 at exactly 1,500 characters. The cap keeps passages short for retrieval. Exact token usage depends
 on the text; the model's input limit is 2,048 tokens.
 
 | Strategy | Rule | Good for |
 |---|---|---|
 | `fixed` | Windows of **120 words** with **20 words of overlap** (step 100), counted across the whole document. The final partial window is kept, and no extra window is created when the previous one already reached the end. | Uniform chunk sizes; text without clear structure |
-| `sentence` | Whole sentences grouped up to **120 words**. Punctuation stays with its sentence. Known abbreviations (`e.g.`, `Dr.`, `etc.`, …) and initials (`U.S.`, `J.`) do not end a sentence. A final sentence without punctuation is kept. A single sentence longer than 120 words becomes its own chunk. | Answers that span a few sentences, without cutting mid-sentence |
+| `sentence` | Whole sentences grouped up to **120 words**. Punctuation stays with its sentence. Known abbreviations (`e.g.`, `Dr.`, `etc.`, …) and initials (`U.S.`, `J.`) do not end a sentence. A final sentence without punctuation is kept. A single sentence longer than 120 words becomes its own chunk. Groups also stay within 1,500 characters. A sentence longer than 1,500 characters is split at its last clause break (`,` `;` `:` or a dash) that fits, or at whitespace if it has none. | Answers that span a few sentences, without cutting mid-sentence |
 | `paragraph` | One chunk per paragraph. Headings and paragraphs under **8 words** are attached to the next paragraph, so a heading always stays with its section. | Structured documents such as FAQs and guides |
 
 **PDF paragraphs.** `pypdf` returns one line per visual line, usually without blank lines between

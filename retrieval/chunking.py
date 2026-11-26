@@ -37,6 +37,9 @@ ABBREVIATIONS = {
 # (clean.starts_sentence), which also accepts caseless scripts such as Hebrew.
 _BOUNDARY = re.compile(r"[.!?]+[\"'”’)\]]*\s+")
 _INITIALISM = re.compile(r"^(?:[A-Za-z]\.)+$")  # "J.", "U.S.", "e.g."
+# Where an over-long sentence may be split: after a comma, semicolon, colon or
+# dash (plus closing quotes/brackets) that is followed by whitespace.
+_CLAUSE_BREAK = re.compile(r"[,;:–—]+[\"'”’)\]]*(?=\s)")
 
 
 @dataclass(frozen=True)
@@ -130,27 +133,57 @@ def split_sentences(text: str) -> list[str]:
     return sentences
 
 
-def sentence_chunks(blocks: list[Block], target: int = SENTENCE_TARGET_WORDS) -> list[Chunk]:
+def split_long_sentence(sentence: str, max_chars: int = MAX_CHUNK_CHARS) -> list[str]:
+    """Split a sentence longer than ``max_chars`` at clause boundaries.
+
+    Each piece ends at the last clause break (``,`` ``;`` ``:`` or a dash,
+    followed by whitespace) that fits under the cap. Without one, it ends at the
+    last whitespace, and text with no whitespace is cut exactly at the cap.
+    A sentence within the cap is returned unchanged.
+    """
+    pieces: list[str] = []
+    rest = sentence
+    while len(rest) > max_chars:
+        window = rest[:max_chars + 1]  # the extra character lets a break end exactly at the cap
+        cut = max((m.end() for m in _CLAUSE_BREAK.finditer(window)), default=0)
+        if cut == 0:
+            cut = max((i for i in range(1, max_chars + 1) if window[i].isspace()), default=max_chars)
+        pieces.append(rest[:cut].rstrip())
+        rest = rest[cut:].lstrip()
+    if rest:
+        pieces.append(rest)
+    return pieces
+
+
+def sentence_chunks(
+    blocks: list[Block], target: int = SENTENCE_TARGET_WORDS, max_chars: int = MAX_CHUNK_CHARS
+) -> list[Chunk]:
     """Group consecutive whole sentences into chunks of up to ``target`` words.
 
-    A sentence is never split here; one longer than ``target`` becomes its own
-    chunk (the character cap still applies afterwards). Groups may span
+    A sentence longer than ``target`` words becomes its own chunk. A group also
+    stays within ``max_chars``, so the character cap applied afterwards never
+    cuts a sentence. Only a single sentence longer than ``max_chars`` is split,
+    at clause boundaries (see ``split_long_sentence``). Groups may span
     paragraph boundaries.
     """
     chunks: list[Chunk] = []
     current: list[str] = []
     current_words = 0
+    current_chars = 0
     current_page: int | None = None
     for block in blocks:
         for sentence in split_sentences(block.text):
-            n = len(sentence.split())
-            if current and current_words + n > target:
-                chunks.append(Chunk(" ".join(current), current_page))
-                current, current_words = [], 0
-            if not current:
-                current_page = block.page
-            current.append(sentence)
-            current_words += n
+            for unit in split_long_sentence(sentence, max_chars):
+                n = len(unit.split())
+                if current and (current_words + n > target or current_chars + 1 + len(unit) > max_chars):
+                    chunks.append(Chunk(" ".join(current), current_page))
+                    current, current_words = [], 0
+                if not current:
+                    current_page = block.page
+                    current_chars = -1  # no joining space before the first unit
+                current.append(unit)
+                current_words += n
+                current_chars += 1 + len(unit)
     if current:
         chunks.append(Chunk(" ".join(current), current_page))
     return chunks
