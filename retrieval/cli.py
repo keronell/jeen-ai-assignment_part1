@@ -61,7 +61,7 @@ def _secrets() -> set[str]:
     from retrieval.config import PROJECT_ROOT
 
     load_dotenv(PROJECT_ROOT / ".env")  # as load_settings does; real env vars still win
-    values ={os.getenv("GEMINI_API_KEY", "").strip(), os.getenv("POSTGRES_URL", "").strip()}
+    values = {os.getenv("GEMINI_API_KEY", "").strip(), os.getenv("POSTGRES_URL", "").strip()}
     url = os.getenv("POSTGRES_URL", "").strip()
     if url:
         try:
