@@ -4,7 +4,13 @@ from __future__ import annotations
 
 import pytest
 
-from retrieval.clean import clean_paragraph, normalize_text, rebuild_pdf_paragraphs, strip_page_furniture
+from retrieval.clean import (
+    clean_paragraph,
+    layout_breaks,
+    normalize_text,
+    rebuild_pdf_paragraphs,
+    strip_page_furniture,
+)
 
 # Raw pypdf output for docs/support-guide.pdf, page 1 (captured verbatim).
 SUPPORT_GUIDE_RAW = (
@@ -137,3 +143,47 @@ def test_numbers_inside_body_lines_are_kept():
     bodies = ["We keep data for 90 days.", "Plans start at 10 dollars.", "Support answers within 2 hours."]
     pages = [f"Header\n{body}\n{n}" for n, body in enumerate(bodies, start=1)]
     assert strip_page_furniture(pages) == bodies
+
+
+# --- paragraph breaks from the page layout --------------------------------
+
+def test_wide_gap_is_a_paragraph_break_and_line_pitch_is_not():
+    # Line pitch 12; the 20-point gap after the third line separates paragraphs.
+    assert layout_breaks([700, 688, 676, 656, 644]) == [False, False, True, False, None]
+
+
+def test_heading_in_larger_font_stays_with_its_text():
+    ys = [700, 680, 668, 656, 636, 624]
+    sizes = [14, 10, 10, 10, 10, 10]
+    assert layout_breaks(ys, sizes) == [False, False, False, True, False, None]
+
+
+def test_upward_gap_and_missing_position_are_left_undecided():
+    # A jump back up (new column, leftover footer) and an unknown position.
+    assert layout_breaks([700, 688, 676, 656, 760, 748, None, 724]) == [
+        False, False, True, None, False, None, None, None,
+    ]
+
+
+def test_page_without_layout_evidence_is_left_to_heuristics():
+    assert layout_breaks([700, 688, 676, 664]) == [None] * 4  # no paragraph gap (indented paragraphs)
+    assert layout_breaks([700, 680, 650]) == [None] * 3  # no gap repeats, so no line pitch
+    assert layout_breaks([]) == []
+
+
+def test_layout_decisions_override_the_text_heuristics():
+    short_end = "This line fills the whole width of the page and keeps on going for a while"
+    text = "\n".join([short_end, "ends here.", "Still the same paragraph.", "A new one that fills the whole width too."])
+    # Heuristics alone split after every short line that ends a sentence.
+    assert len(rebuild_pdf_paragraphs(text)) == 3
+    # Layout says: ordinary line gaps after the first two, a paragraph gap after the third.
+    assert rebuild_pdf_paragraphs(text, [False, False, True, None]) == [
+        f"{short_end} ends here. Still the same paragraph.",
+        "A new one that fills the whole width too.",
+    ]
+
+
+def test_undecided_lines_fall_back_to_heuristics_and_bad_length_is_ignored():
+    text = "\n".join(["first part", "", "second part"])
+    assert rebuild_pdf_paragraphs(text, [None, None, None]) == ["first part", "second part"]
+    assert rebuild_pdf_paragraphs(text, [False]) == ["first part", "second part"]

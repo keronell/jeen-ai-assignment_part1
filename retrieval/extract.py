@@ -3,11 +3,19 @@
 from __future__ import annotations
 
 import logging
+import math
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Iterator
 
-from retrieval.clean import clean_paragraph, ends_paragraph, rebuild_pdf_paragraphs, strip_page_furniture
+from retrieval.clean import (
+    clean_paragraph,
+    ends_paragraph,
+    furniture_lines,
+    layout_breaks,
+    normalize_text,
+    rebuild_pdf_paragraphs,
+)
 from retrieval.errors import InputFileError, NoTextError
 
 SUPPORTED_EXTENSIONS = {".pdf", ".docx"}
@@ -73,15 +81,16 @@ def _extract_pdf(path: Path) -> list[Block]:
                 raise InputFileError(f"{path.name} is encrypted and cannot be read.") from exc
             if not ok:
                 raise InputFileError(f"{path.name} is password-protected and cannot be read.")
-        page_texts = strip_page_furniture([page.extract_text() or "" for page in reader.pages])
+        pages = [_page_lines(page) for page in reader.pages]
+        drops = furniture_lines([page.lines for page in pages])
         blocks: list[Block] = []
         # Page the last block ends on. A joined block keeps its start page in
         # Block.page, so the end page is tracked here for paragraphs that run
         # across several pages.
         last_end_page = 0
-        for page_no, text in enumerate(page_texts, start=1):
+        for page_no, (page, drop) in enumerate(zip(pages, drops), start=1):
             first_on_page = True
-            for para in rebuild_pdf_paragraphs(text):
+            for para in _page_paragraphs(page, drop):
                 para = clean_paragraph(para)
                 if not para:
                     continue
@@ -100,6 +109,66 @@ def _extract_pdf(path: Path) -> list[Block]:
         raise
     except Exception as exc:  # PdfReadError, IndexError, AttributeError, ... from a malformed file
         raise InputFileError(f"Could not read {path.name}: the PDF appears to be corrupt.") from exc
+
+
+@dataclass(frozen=True)
+class _PageLines:
+    """One PDF page as normalized text lines, with each line's baseline and font size.
+
+    ``ys`` and ``sizes`` are None when the layout could not be matched to the
+    text; entries are None for blank lines.
+    """
+
+    lines: list[str]
+    ys: list[float | None] | None
+    sizes: list[float | None] | None
+
+
+def _page_lines(page) -> _PageLines:
+    """Extract a page's text and record where each line sits on the page."""
+    fragments: list[tuple[str, float, float]] = []
+
+    def visit(text, cm, tm, font_dict, font_size):
+        a, b, c, d, e, f = _multiply(tm, cm)  # text space -> page space
+        fragments.append((text, f, (font_size or 0) * math.hypot(c, d)))
+
+    text = page.extract_text(visitor_text=visit) or ""
+    raw_lines = text.split("\n")
+    lines = [normalize_text(line) for line in raw_lines]
+    if "".join(t for t, _, _ in fragments) != text or any("\n" in line for line in lines):
+        return _PageLines(lines, None, None)  # layout cannot be matched to the lines
+    ys: list[float | None] = [None] * len(raw_lines)
+    sizes: list[float | None] = [None] * len(raw_lines)
+    line_no = 0
+    for fragment, y, size in fragments:
+        for k, piece in enumerate(fragment.split("\n")):
+            if k:
+                line_no += 1
+            if piece.strip() and ys[line_no] is None:  # a line sits where its first text is
+                ys[line_no], sizes[line_no] = y, size or None
+    return _PageLines(lines, ys, sizes)
+
+
+def _page_paragraphs(page: _PageLines, drop: set[int]) -> list[str]:
+    """Paragraphs of one page after removing the lines in ``drop`` (headers, footers)."""
+    keep = [i for i in range(len(page.lines)) if i not in drop]
+    if page.ys is None:
+        return rebuild_pdf_paragraphs("\n".join(page.lines[i] for i in keep))
+    # The gaps decide between non-blank lines; where they cannot, a blank line
+    # in pypdf's output still ends the paragraph, as it does without layout.
+    filled = [i for i in keep if page.lines[i]]
+    breaks = layout_breaks([page.ys[i] for i in filled], [page.sizes[i] for i in filled])
+    for k in range(len(filled) - 1):
+        if breaks[k] is None and any(not page.lines[i] for i in keep if filled[k] < i < filled[k + 1]):
+            breaks[k] = True
+    return rebuild_pdf_paragraphs("\n".join(page.lines[i] for i in filled), breaks)
+
+
+def _multiply(m, n) -> tuple[float, float, float, float, float, float]:
+    """Product of two PDF transformation matrices (a, b, c, d, e, f)."""
+    a, b, c, d, e, f = m
+    A, B, C, D, E, F = n
+    return (a * A + b * C, a * B + b * D, c * A + d * C, c * B + d * D, e * A + f * C + E, e * B + f * D + F)
 
 
 def _extract_docx(path: Path) -> list[Block]:
