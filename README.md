@@ -534,7 +534,7 @@ python -m pip install -r requirements-dev.txt
 python -m pytest
 ```
 
-There are 203 tests:
+There are 207 tests:
 - unit tests for cleaning, PDF paragraph rebuilding, header/footer removal, all three strategies
   (including Hebrew text), the character cap, and the page each chunk starts on
 - DOCX extraction of tables, merged cells, and nested tables, and a multi-page PDF with a running
