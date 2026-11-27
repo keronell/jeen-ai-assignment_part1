@@ -560,7 +560,10 @@ There are 184 tests:
   embedding, using a separate `jeen_rag_test` database on the same server
 
 Gemini is never called from the tests. The integration tests skip automatically if PostgreSQL
-is not running.
+is not running. They empty their database before each test, so `TEST_POSTGRES_URL` can point them
+at another database, but the suite stops instead of running against the one `POSTGRES_URL` opens
+(compared by the database each connection really reaches, so `PGDATABASE` and other libpq defaults
+count).
 
 ## Project structure
 
