@@ -52,7 +52,7 @@ class ChunkRow:
 
 @dataclass(frozen=True)
 class SearchHit:
-    """One search result; ``similarity`` is 1 - cosine distance (1 = same meaning)."""
+    """One search result with cosine similarity between its embedding and the query vector."""
 
     id: int
     filename: str
@@ -78,7 +78,10 @@ def connect(postgres_url: str) -> psycopg.Connection:
     except psycopg.Error as exc:  # e.g. malformed URL; its message may echo the URL
         raise DatabaseError("POSTGRES_URL is not a valid PostgreSQL connection string.") from exc
     try:
+        # A waiting initializer must see the first initializer's commit on its next SELECT.
+        conn.isolation_level = psycopg.IsolationLevel.READ_COMMITTED
         ensure_schema(conn)
+        conn.isolation_level = None  # subsequent transactions use the server's configured default
         from pgvector.psycopg import register_vector
 
         register_vector(conn)
@@ -116,11 +119,16 @@ def ensure_schema(conn: psycopg.Connection) -> None:
     The DDL runs only when something is missing: ALTER TABLE (the migration)
     and CREATE INDEX take table locks even when there is nothing to do, and
     would make every search wait behind other sessions' open transactions.
-    The statements keep IF NOT EXISTS for two first runs at the same time.
+    Concurrent first connections serialize initialization and recheck the
+    catalog after acquiring the lock.
     """
     if conn.execute(SCHEMA_READY_SQL).fetchone()[0]:
         return
     with conn.transaction():
+        # Two-key advisory locks are separate from the bigint locks used for document writes.
+        conn.execute("SELECT pg_advisory_xact_lock(hashtext('retrieval.document_chunks'), 0)")
+        if conn.execute(SCHEMA_READY_SQL).fetchone()[0]:
+            return
         conn.execute("CREATE EXTENSION IF NOT EXISTS vector")
         conn.execute(SCHEMA_SQL)
 
