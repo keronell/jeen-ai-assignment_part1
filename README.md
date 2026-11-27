@@ -187,8 +187,8 @@ Embedding 3 chunk(s) from support-guide.pdf using 'paragraph' strategy...
 Indexed support-guide.pdf (docs/support-guide.pdf): 3 chunk(s) committed, strategy 'paragraph'.
 ```
 
-**3. Search by meaning.** The query shares no keywords with the password-recovery passage, which still
-ranks first:
+**3. Search by meaning.** "Credentials" appears nowhere in the documents, yet the password-recovery
+passage ranks first:
 
 ```text
 $ python search.py --query "I forgot my credentials"
@@ -270,10 +270,10 @@ $ python index_documents.py --file ./docs/support-guide.pdf --strategy paragraph
 Already indexed: support-guide.pdf (docs/support-guide.pdf) with strategy 'paragraph'. Nothing to do.
 ```
 
-**8. The rows in the database:**
+**8. The rows in the database** (`-U` and `-d` are `POSTGRES_USER` and `POSTGRES_DB` from `.env`):
 
 ```text
-$ docker compose exec db psql -U jeen -d jeen_rag_example -c "SELECT id, filename, split_strategy AS strategy, chunk_index AS idx, page_number AS page, left(chunk_text, 48) AS chunk_text, vector_dims(embedding) AS dims, to_char(created_at, 'YYYY-MM-DD HH24:MI') AS created_at FROM document_chunks ORDER BY id;"
+$ docker compose exec db psql -U jeen -d jeen_rag -c "SELECT id, filename, split_strategy AS strategy, chunk_index AS idx, page_number AS page, left(chunk_text, 48) AS chunk_text, vector_dims(embedding) AS dims, to_char(created_at, 'YYYY-MM-DD HH24:MI') AS created_at FROM document_chunks ORDER BY id;"
  id |     filename      | strategy  | idx | page |                    chunk_text                    | dims |    created_at    
 ----+-------------------+-----------+-----+------+--------------------------------------------------+------+------------------
   1 | support-guide.pdf | paragraph |   0 |    1 | Acme Cloud Customer Support Guide Signing In and |  768 | 2026-11-26 18:14
@@ -548,16 +548,19 @@ python -m pip install -r requirements-dev.txt
 python -m pytest
 ```
 
-There are 184 tests:
+There are 207 tests:
 - unit tests for cleaning, PDF paragraph rebuilding, header/footer removal, all three strategies
-  (including Hebrew text), and the character cap
+  (including Hebrew text), the character cap, and the page each chunk starts on
 - DOCX extraction of tables, merged cells, and nested tables, and a multi-page PDF with a running
   header and footer
 - the Gemini client's timeout, retries, batching progress, and response checks, with a fake client
 - every error path in both CLIs, including unexpected errors, Ctrl+C, and secret redaction
+- the guard that keeps the tests away from the application database
 - search near-duplicate removal and `--min-score` validation
-- integration tests for versioning, rollback, search, and that no transaction stays open while
-  embedding, using a separate `jeen_rag_test` database on the same server
+- integration tests for versioning, rollback, concurrent and out-of-date runs for one document,
+  re-indexing rows from an older chunker, search, and that
+  no transaction stays open while embedding, using a separate `jeen_rag_test` database on the same
+  server
 
 Gemini is never called from the tests. The integration tests skip automatically if PostgreSQL
 is not running. They empty their database before each test, so `TEST_POSTGRES_URL` can point them
