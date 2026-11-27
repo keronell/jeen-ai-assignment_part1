@@ -3,12 +3,12 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Sequence
+from typing import Callable, Sequence
 
 import psycopg
 
 from retrieval.config import EMBEDDING_DIM
-from retrieval.errors import DatabaseError
+from retrieval.errors import DatabaseError, StaleVersionError
 
 SCHEMA_SQL = f"""
 CREATE TABLE IF NOT EXISTS document_chunks (
@@ -124,6 +124,14 @@ def source_state(conn: psycopg.Connection, source_id: str) -> tuple[str | None, 
     return current, {r[1] for r in rows}
 
 
+@dataclass(frozen=True)
+class WriteResult:
+    """Outcome of ``write_document``: rows of older versions deleted, and whether chunks were written."""
+
+    deleted: int
+    written: bool
+
+
 def write_document(
     conn: psycopg.Connection,
     *,
@@ -132,23 +140,43 @@ def write_document(
     strategy: str,
     content_hash: str,
     rows: Sequence[ChunkRow],
-    replace_source: bool,
-) -> int:
+    still_current: Callable[[], bool] | None = None,
+) -> WriteResult:
     """Store one document's chunks in a single transaction.
 
-    If ``replace_source`` is true, every existing row for the source (all
-    strategies) is deleted first. Any failure rolls the whole transaction back,
-    leaving the previous version intact. Returns the number of rows deleted.
+    The transaction holds a lock on ``source_id``, so concurrent runs for the
+    same document write one at a time, and the version rule is applied to what
+    is stored at that moment rather than to what was read before embedding:
+    rows of any other version (every strategy) are deleted, and if this version
+    and strategy are already stored, by a run that finished in the meantime,
+    nothing is written. Any failure rolls the whole transaction back, leaving
+    the previous version intact.
+
+    ``still_current`` is called once the lock is held. If it returns False,
+    this version is no longer the document's current one (the file changed
+    after it was read, and a newer run may already have stored the new
+    version), so nothing is deleted or written and StaleVersionError is raised.
     """
     from pgvector import Vector
 
     try:
         with conn.transaction():
-            deleted = 0
-            if replace_source:
-                deleted = conn.execute(
-                    "DELETE FROM document_chunks WHERE source_id = %s", (source_id,)
-                ).rowcount
+            conn.execute("SELECT pg_advisory_xact_lock(hashtextextended(%s, 0))", (source_id,))
+            if still_current is not None and not still_current():
+                raise StaleVersionError(
+                    f"{filename} changed while it was being indexed, so this run's version is out of "
+                    "date and nothing was written. Run the command again to index the current file."
+                )
+            deleted = conn.execute(
+                "DELETE FROM document_chunks WHERE source_id = %s AND content_hash <> %s",
+                (source_id, content_hash),
+            ).rowcount
+            already = conn.execute(
+                "SELECT 1 FROM document_chunks WHERE source_id = %s AND split_strategy = %s LIMIT 1",
+                (source_id, strategy),
+            ).fetchone()
+            if already:
+                return WriteResult(deleted, written=False)
             with conn.cursor() as cur:
                 cur.executemany(
                     """
@@ -163,7 +191,7 @@ def write_document(
                         for r in rows
                     ],
                 )
-        return deleted
+        return WriteResult(deleted, written=True)
     except psycopg.Error as exc:
         detail = exc.diag.message_primary if getattr(exc, "diag", None) else None
         raise DatabaseError(

@@ -8,7 +8,8 @@ Exit codes:
     1  unexpected error (reported in one line, secrets removed; see retrieval/cli.py)
     2  invalid command-line arguments (argparse)
     3  configuration error (.env missing a required variable)
-    4  input error (missing file, unsupported type, corrupt or unreadable file)
+    4  input error (missing file, unsupported type, corrupt or unreadable file,
+       or a file that changed while it was being indexed)
     5  document has no extractable text
     6  embedding failure (Gemini API)
     7  database failure (connection, schema, or write)
@@ -34,6 +35,10 @@ class InputFileError(AppError):
     """The input file is missing, unsupported, corrupt, or encrypted."""
 
     exit_code = 4
+
+
+class StaleVersionError(InputFileError):
+    """The file changed while it was being indexed; the version read is no longer current."""
 
 
 class NoTextError(AppError):

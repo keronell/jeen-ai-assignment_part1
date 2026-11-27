@@ -88,7 +88,7 @@ def test_search_returns_top_k_distinct_hits_from_the_database(db):
     rows += [ChunkRow(DISTINCT[0], vec(1.0, 0.0, 0.5), 9, 1), ChunkRow(DISTINCT[1], vec(1.0, 0.0, 0.0, 0.7), 10, 1)]
     with connect(db) as conn:
         write_document(conn, source_id="docs/a.pdf", filename="a.pdf", strategy="fixed",
-                       content_hash="h", rows=rows, replace_source=False)
+                       content_hash="h", rows=rows)
         hits = search(conn, vec(1.0), top_k=3)
         assert [h.chunk_text for h in hits] == [PASSAGE, *DISTINCT]
         # min_score is applied in SQL and still leaves only distinct passages.
