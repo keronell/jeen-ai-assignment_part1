@@ -7,7 +7,7 @@ from typing import Callable, Sequence
 
 import psycopg
 
-from retrieval.config import EMBEDDING_DIM
+from retrieval.config import CHUNKER_VERSION, EMBEDDING_DIM
 from retrieval.errors import DatabaseError, StaleVersionError
 
 SCHEMA_SQL = f"""
@@ -22,8 +22,11 @@ CREATE TABLE IF NOT EXISTS document_chunks (
     content_hash   text        NOT NULL,
     chunk_index    integer     NOT NULL,
     page_number    integer,
+    chunker_version integer    NOT NULL DEFAULT 1,
     UNIQUE (source_id, split_strategy, chunk_index)
 );
+-- Tables created before chunker_version existed: their rows count as version 1.
+ALTER TABLE document_chunks ADD COLUMN IF NOT EXISTS chunker_version integer NOT NULL DEFAULT 1;
 CREATE INDEX IF NOT EXISTS document_chunks_source_id_idx ON document_chunks (source_id);
 """
 
@@ -97,22 +100,42 @@ def _describe_connect_error(exc: psycopg.OperationalError) -> str:
     return "Could not connect to PostgreSQL. Is the database running (docker compose up -d) and is POSTGRES_URL correct?"
 
 
+# True when the table, its chunker_version column, and its index all exist. It
+# reads only the catalog, so it never waits for other sessions' table locks.
+SCHEMA_READY_SQL = """
+SELECT to_regclass('document_chunks_source_id_idx') IS NOT NULL
+   AND EXISTS (SELECT 1 FROM pg_attribute
+               WHERE attrelid = to_regclass('document_chunks')
+                 AND attname = 'chunker_version' AND NOT attisdropped)
+"""
+
+
 def ensure_schema(conn: psycopg.Connection) -> None:
-    """Create the pgvector extension, the document_chunks table, and its index if missing."""
+    """Create the pgvector extension, the document_chunks table, and its index if missing.
+
+    The DDL runs only when something is missing: ALTER TABLE (the migration)
+    and CREATE INDEX take table locks even when there is nothing to do, and
+    would make every search wait behind other sessions' open transactions.
+    The statements keep IF NOT EXISTS for two first runs at the same time.
+    """
+    if conn.execute(SCHEMA_READY_SQL).fetchone()[0]:
+        return
     with conn.transaction():
         conn.execute("CREATE EXTENSION IF NOT EXISTS vector")
         conn.execute(SCHEMA_SQL)
 
 
 def source_state(conn: psycopg.Connection, source_id: str) -> tuple[str | None, set[str]]:
-    """Return (current content hash, strategies stored) for a source.
+    """Return (current content hash, strategies stored by the current chunker) for a source.
 
     The hash is None when nothing is stored, or when rows of more than one
-    version exist (the caller then replaces them all).
+    version exist (the caller then replaces them all). A strategy whose rows
+    were written with an older CHUNKER_VERSION is left out, so it is re-indexed.
     """
     try:
         rows = conn.execute(
-            "SELECT DISTINCT content_hash, split_strategy FROM document_chunks WHERE source_id = %s",
+            "SELECT DISTINCT content_hash, split_strategy, chunker_version FROM document_chunks "
+            "WHERE source_id = %s",
             (source_id,),
         ).fetchall()
     except psycopg.Error as exc:
@@ -121,7 +144,7 @@ def source_state(conn: psycopg.Connection, source_id: str) -> tuple[str | None, 
         return None, set()
     hashes = {r[0] for r in rows}
     current = next(iter(hashes)) if len(hashes) == 1 else None
-    return current, {r[1] for r in rows}
+    return current, {r[1] for r in rows if r[2] == CHUNKER_VERSION}
 
 
 @dataclass(frozen=True)
@@ -167,9 +190,11 @@ def write_document(
                     f"{filename} changed while it was being indexed, so this run's version is out of "
                     "date and nothing was written. Run the command again to index the current file."
                 )
+            # Rows of any other version, and this strategy's rows from an older chunker.
             deleted = conn.execute(
-                "DELETE FROM document_chunks WHERE source_id = %s AND content_hash <> %s",
-                (source_id, content_hash),
+                "DELETE FROM document_chunks WHERE source_id = %s AND (content_hash <> %s "
+                "OR (split_strategy = %s AND chunker_version <> %s))",
+                (source_id, content_hash, strategy, CHUNKER_VERSION),
             ).rowcount
             already = conn.execute(
                 "SELECT 1 FROM document_chunks WHERE source_id = %s AND split_strategy = %s LIMIT 1",
@@ -182,12 +207,12 @@ def write_document(
                     """
                     INSERT INTO document_chunks
                         (chunk_text, embedding, filename, source_id, split_strategy,
-                         content_hash, chunk_index, page_number)
-                    VALUES (%s, %s, %s, %s, %s, %s, %s, %s)
+                         content_hash, chunk_index, page_number, chunker_version)
+                    VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s)
                     """,
                     [
                         (r.chunk_text, Vector(list(r.embedding)), filename, source_id, strategy,
-                         content_hash, r.chunk_index, r.page_number)
+                         content_hash, r.chunk_index, r.page_number, CHUNKER_VERSION)
                         for r in rows
                     ],
                 )

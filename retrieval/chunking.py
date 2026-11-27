@@ -12,7 +12,7 @@ from typing import Callable
 
 from retrieval.clean import starts_sentence
 from retrieval.config import MAX_CHUNK_CHARS
-from retrieval.extract import Block
+from retrieval.extract import Block, page_at
 
 # Paragraphs shorter than this (headings, labels) are merged into the next one.
 MIN_PARAGRAPH_WORDS = 8
@@ -44,10 +44,57 @@ _CLAUSE_BREAK = re.compile(r"[,;:–—]+[\"'”’)\]]*(?=\s)")
 
 @dataclass(frozen=True)
 class Chunk:
-    """One passage to embed; ``page`` is the 1-based PDF page it starts on (None for DOCX)."""
+    """One passage to embed; ``page`` is the 1-based PDF page it starts on (None for DOCX).
+
+    ``page_breaks`` lists ``(offset, page)`` for each later page the passage
+    continues onto, as in ``Block``, so a passage split further still reports
+    the page each piece starts on.
+    """
 
     text: str
     page: int | None
+    page_breaks: tuple[tuple[int, int], ...] = ()
+
+    def page_at(self, offset: int) -> int | None:
+        """Page of the character at ``offset`` in ``text``."""
+        return page_at(self.page, self.page_breaks, offset)
+
+
+def _shift(page_breaks: tuple[tuple[int, int], ...], by: int) -> tuple[tuple[int, int], ...]:
+    return tuple((offset + by, page) for offset, page in page_breaks)
+
+
+def _concat(first_text: str, first_page: int | None, first_breaks: tuple[tuple[int, int], ...],
+            second_text: str, second_page: int | None,
+            second_breaks: tuple[tuple[int, int], ...]) -> Chunk:
+    """``first`` and ``second`` joined by a space, with the page breaks of both."""
+    start = len(first_text) + 1
+    change: tuple[tuple[int, int], ...] = ()
+    if second_page is not None and second_page != page_at(first_page, first_breaks, len(first_text)):
+        change = ((start, second_page),)
+    return Chunk(f"{first_text} {second_text}", first_page,
+                 (*first_breaks, *change, *_shift(second_breaks, start)))
+
+
+def _join(parts: list[str], pages: list[int | None]) -> Chunk:
+    """Join ``parts`` with single spaces into a chunk that knows where each page starts."""
+    breaks: list[tuple[int, int]] = []
+    offset = 0
+    for i, (part, page) in enumerate(zip(parts, pages)):
+        if i and page is not None and page != pages[i - 1]:
+            breaks.append((offset, page))
+        offset += len(part) + 1
+    return Chunk(" ".join(parts), pages[0] if pages else None, tuple(breaks))
+
+
+def _pieces_with_offsets(text: str, pieces: list[str]) -> list[tuple[str, int]]:
+    """Each piece with its offset in ``text``; the pieces are consecutive substrings of it."""
+    out, cursor = [], 0
+    for piece in pieces:
+        offset = text.index(piece, cursor)
+        out.append((piece, offset))
+        cursor = offset + len(piece)
+    return out
 
 
 def paragraph_chunks(blocks: list[Block]) -> list[Chunk]:
@@ -61,20 +108,23 @@ def paragraph_chunks(blocks: list[Block]) -> list[Chunk]:
     pending: Block | None = None
     for block in blocks:
         if pending is not None:
-            merged = Block(f"{pending.text} {block.text}", pending.page)
+            joined = _concat(pending.text, pending.page, pending.page_breaks,
+                             block.text, block.page, block.page_breaks)
+            merged = Block(joined.text, joined.page, page_breaks=joined.page_breaks)
         else:
             merged = block
         if block.heading or len(block.text.split()) < MIN_PARAGRAPH_WORDS:
             pending = merged
             continue
         pending = None
-        chunks.append(Chunk(merged.text, merged.page))
+        chunks.append(Chunk(merged.text, merged.page, merged.page_breaks))
     if pending is not None:  # trailing short paragraph: attach to the previous chunk
         if chunks:
             last = chunks.pop()
-            chunks.append(Chunk(f"{last.text} {pending.text}", last.page))
+            chunks.append(_concat(last.text, last.page, last.page_breaks,
+                                  pending.text, pending.page, pending.page_breaks))
         else:
-            chunks.append(Chunk(pending.text, pending.page))
+            chunks.append(Chunk(pending.text, pending.page, pending.page_breaks))
     return chunks
 
 
@@ -92,14 +142,15 @@ def fixed_chunks(
     if not 0 <= overlap < window:
         raise ValueError("overlap must be >= 0 and smaller than window")
     words: list[tuple[str, int | None]] = [
-        (word, block.page) for block in blocks for word in block.text.split()
+        (match.group(), block.page_at(match.start()))
+        for block in blocks for match in re.finditer(r"\S+", block.text)
     ]
     step = window - overlap
     chunks: list[Chunk] = []
     start = 0
     while start < len(words):
         piece = words[start:start + window]
-        chunks.append(Chunk(" ".join(w for w, _ in piece), piece[0][1]))
+        chunks.append(_join([w for w, _ in piece], [p for _, p in piece]))
         if start + window >= len(words):
             break
         start += step
@@ -168,24 +219,25 @@ def sentence_chunks(
     """
     chunks: list[Chunk] = []
     current: list[str] = []
+    pages: list[int | None] = []
     current_words = 0
     current_chars = 0
-    current_page: int | None = None
     for block in blocks:
-        for sentence in split_sentences(block.text):
-            for unit in split_long_sentence(sentence, max_chars):
-                n = len(unit.split())
-                if current and (current_words + n > target or current_chars + 1 + len(unit) > max_chars):
-                    chunks.append(Chunk(" ".join(current), current_page))
-                    current, current_words = [], 0
-                if not current:
-                    current_page = block.page
-                    current_chars = -1  # no joining space before the first unit
-                current.append(unit)
-                current_words += n
-                current_chars += 1 + len(unit)
+        units = [unit for sentence in split_sentences(block.text)
+                 for unit in split_long_sentence(sentence, max_chars)]
+        for unit, offset in _pieces_with_offsets(block.text, units):
+            n = len(unit.split())
+            if current and (current_words + n > target or current_chars + 1 + len(unit) > max_chars):
+                chunks.append(_join(current, pages))
+                current, pages, current_words = [], [], 0
+            if not current:
+                current_chars = -1  # no joining space before the first unit
+            current.append(unit)
+            pages.append(block.page_at(offset))
+            current_words += n
+            current_chars += 1 + len(unit)
     if current:
-        chunks.append(Chunk(" ".join(current), current_page))
+        chunks.append(_join(current, pages))
     return chunks
 
 
@@ -226,10 +278,18 @@ def split_text(text: str, max_chars: int = MAX_CHUNK_CHARS) -> list[str]:
 
 
 def enforce_max_chars(chunks: list[Chunk], max_chars: int = MAX_CHUNK_CHARS) -> list[Chunk]:
-    """Split every chunk longer than ``max_chars`` (see ``split_text``), keeping order and page."""
+    """Split every chunk longer than ``max_chars`` (see ``split_text``), keeping order.
+
+    Each piece reports the page its own text starts on.
+    """
     out: list[Chunk] = []
     for chunk in chunks:
-        out.extend(Chunk(piece, chunk.page) for piece in split_text(chunk.text, max_chars))
+        if len(chunk.text) <= max_chars:
+            out.append(chunk)
+            continue
+        for piece, offset in _pieces_with_offsets(chunk.text, split_text(chunk.text, max_chars)):
+            breaks = tuple((o - offset, p) for o, p in chunk.page_breaks if offset < o < offset + len(piece))
+            out.append(Chunk(piece, chunk.page_at(offset), breaks))
     for chunk in out:
         if not chunk.text.strip() or len(chunk.text) > max_chars:
             raise AssertionError("chunk size check failed")  # programming error, never expected

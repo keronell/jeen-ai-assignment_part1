@@ -20,6 +20,14 @@ EMBEDDING_DIM = 768
 EMBEDDING_BATCH_SIZE = 100
 MAX_CHUNK_CHARS = 1500
 
+# Stored on every row. Increase it when a change to extraction or chunking
+# alters chunk text or page numbers, so rows written by the older code are
+# re-indexed instead of reported as already indexed. Rows from before this
+# column existed count as version 1.
+# 2: chunks starting partway through a paragraph that crosses pages report
+#    the page they start on.
+CHUNKER_VERSION = 2
+
 # Chunking strategies, in the order they are listed in --help.
 STRATEGY_NAMES = ("fixed", "sentence", "paragraph")
 

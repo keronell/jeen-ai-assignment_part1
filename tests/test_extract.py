@@ -117,6 +117,8 @@ def test_pdf_paragraph_spanning_three_pages_is_one_block(tmp_path):
     ])
     blocks = extract_blocks(path)
     assert [b.page for b in blocks] == [1, 4]
+    text = blocks[0].text
+    assert blocks[0].page_breaks == ((text.index("any credits"), 2), (text.index("the amount"), 3))
     assert blocks[0].text.startswith("A refund request is reviewed")
     assert blocks[0].text.endswith("the expected date of the payment.")
     assert "Page 2 of 4" not in blocks[0].text
