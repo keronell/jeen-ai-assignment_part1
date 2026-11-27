@@ -5,9 +5,12 @@ Run against the Compose PostgreSQL (test database), with Gemini faked.
 
 from __future__ import annotations
 
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+from threading import Barrier
 
 import pytest
+from psycopg.conninfo import make_conninfo
 
 import index_documents
 import search
@@ -161,6 +164,25 @@ def test_table_from_before_chunker_version_is_migrated(db):
         pass
     assert rows(db, "SELECT column_default, is_nullable FROM information_schema.columns "
                     "WHERE table_name = 'document_chunks' AND column_name = 'chunker_version'") == [("1", "NO")]
+
+
+def test_simultaneous_first_connections_initialize_one_schema(fresh_test_db):
+    from retrieval.db import connect, count_chunks
+
+    clients = 4
+    ready = Barrier(clients, timeout=10)
+    url = make_conninfo(fresh_test_db, options="-c lock_timeout=10000 -c default_transaction_isolation=serializable")
+
+    def first_connection():
+        ready.wait()
+        with connect(url) as conn:
+            with conn.transaction():
+                assert conn.execute("SHOW transaction_isolation").fetchone() == ("serializable",)
+                return count_chunks(conn)
+
+    with ThreadPoolExecutor(max_workers=clients) as pool:
+        calls = [pool.submit(first_connection) for _ in range(clients)]
+        assert [call.result() for call in calls] == [0] * clients
 
 
 @pytest.mark.parametrize("open_transaction", [

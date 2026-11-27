@@ -44,8 +44,9 @@ search.py
         ─▶ ORDER BY embedding <=> query (cosine distance) ─▶ ranked passages
 ```
 
-The database is checked **before** any Gemini call, so a database problem or an already-indexed
-file never spends API quota.
+The scripts connect to PostgreSQL before calling Gemini. A failed initial connection uses no
+embedding quota. Indexing also skips the call when the requested strategy is already current.
+A database write or search can still fail after the embedding request.
 
 ## Requirements
 
@@ -107,8 +108,9 @@ digit touches it, so it does not blank out parts of ordinary words; inside a lon
 | `POSTGRES_DB` | Docker Compose | Database created on first start |
 | `POSTGRES_PORT` | Docker Compose | Host port, default `5432` (change it if 5432 is in use, and update `POSTGRES_URL`) |
 
-The `POSTGRES_*` variables only configure the bundled Compose database. To use your own PostgreSQL,
-set `POSTGRES_URL` to point at it; the server needs the `vector` extension available.
+`POSTGRES_USER`, `POSTGRES_PASSWORD`, `POSTGRES_DB`, and `POSTGRES_PORT` configure the bundled
+Compose database. The Python scripts use `POSTGRES_URL` to connect. To use your own PostgreSQL
+server, set that URL and make the `vector` extension available on the server.
 
 ## Usage
 
@@ -146,8 +148,9 @@ different answers, such as two rows of a refund table, are both shown. If skippe
 `--top-k` results, search looks further down the ranking, so fewer are shown only when fewer
 distinct passages match. Use `--strategy` to compare strategies.
 
-Each result shows its rank, cosine similarity (1 = identical meaning), file name, page (for PDFs),
-strategy, chunk position, row ID, and the passage text.
+Each result shows its rank, cosine similarity, file name, page (for PDFs), strategy, chunk
+position, row ID, and passage text. A similarity of 1 means the query and passage embeddings
+point in the same direction.
 
 ### Sample documents
 
@@ -355,7 +358,7 @@ Top 2 result(s) for "what refund do I get if I cancel a monthly plan?":
     five to ten business days.
 ```
 
-Live runs of every error case, with real exit codes, are in
+Live runs of the assignment's required error cases, with their exit codes, are in
 [`examples/error-handling.txt`](examples/error-handling.txt).
 
 ## Chunking strategies
@@ -402,8 +405,9 @@ read once and nested tables are included. Section
 headers and footers are skipped, like PDF page furniture. Headings are detected from the `Title`
 and `Heading` paragraph styles.
 
-**Cleaning** applies Unicode NFKC normalization, which turns ligatures like `ﬁ` into `fi`. It removes
-NUL and control characters, which PostgreSQL text columns reject, and collapses whitespace.
+**Cleaning** applies Unicode NFKC normalization, which turns ligatures like `ﬁ` into `fi`.
+It removes NUL because PostgreSQL text columns reject it. It also filters other control
+characters and collapses whitespace to keep passages readable.
 
 **Sentence boundaries** work for Hebrew and other scripts without letter case: after `.`, `!` or
 `?`, any letter that is not lowercase starts a new sentence.
@@ -447,7 +451,7 @@ Each source has exactly one current version, identified by its content hash:
 
 | Situation | What happens |
 |---|---|
-| Same file, same strategy already indexed | Skipped: "Already indexed". No Gemini calls. |
+| Same file and strategy, indexed by the current chunker | Skipped: "Already indexed". No Gemini calls. |
 | Same file, new strategy | The new strategy's chunks are added; strategies coexist for comparison. |
 | Same file and strategy, made by an older chunker | That strategy is re-indexed: its old rows are replaced by chunks from the current code. |
 | File changed (new hash) | All rows of the old version, **for every strategy**, are deleted and the new chunks inserted in the same transaction. Search never returns passages from an old version. Re-index other strategies if needed. |
@@ -482,12 +486,12 @@ Required cases from the assignment:
 
 - **Missing file / unsupported file type**: checked first, before reading the file (exit 4).
 - **Document with no text**: reported with a hint that it may be scanned (exit 5).
-- **Embedding failure**: every request has a 60-second timeout. Rate limits (429), server errors
-  (5xx), request timeouts (408 and client-side), and network errors (including a connection lost
-  mid-request) are retried with exponential backoff, for up to 4 attempts in total. Other errors fail immediately with a clear message (exit 6), and
-  nothing is written.
-- **Database connection failure**: detected before any Gemini call (exit 7). The message never
-  contains the connection string.
+- **Embedding failure.** Each request has a 60-second timeout. The client retries HTTP 408, 429,
+  500, 502, 503, and 504, along with client-side timeouts and transient network errors. It uses
+  exponential backoff for up to four attempts in total. An embedding failure exits with code 6
+  before any chunks are written.
+- **Initial database connection failure.** The command exits with code 7 before calling Gemini
+  and omits the connection string from the error message.
 - **Empty search results**: each case prints a clear message and exits 0:
   - an empty table, with indexing instructions
   - filters that match no rows
@@ -538,8 +542,9 @@ because scores depend on the documents. Re-measure it for a different corpus.
   by ID. Exact search is fast for a corpus of this size. An HNSW index would be the next step for
   large collections.
 - **Batching.** Chunks are sent to Gemini in batches of up to 100 per request.
-- **Order of operations.** Every check that costs nothing runs before the paid API call: file
-  validation, extraction, chunking, the database connection, and the version check.
+- **Order of operations.** File validation, extraction, chunking, the database connection, and
+  the initial version check happen before embedding. The indexer checks the version again under
+  the write lock because the file or its indexed rows may have changed in the meantime.
 
 ## Tests
 
@@ -548,7 +553,8 @@ python -m pip install -r requirements-dev.txt
 python -m pytest
 ```
 
-There are 207 tests:
+The suite contains 208 tests.
+
 - unit tests for cleaning, PDF paragraph rebuilding, header/footer removal, all three strategies
   (including Hebrew text), the character cap, and the page each chunk starts on
 - DOCX extraction of tables, merged cells, and nested tables, and a multi-page PDF with a running
@@ -557,16 +563,17 @@ There are 207 tests:
 - every error path in both CLIs, including unexpected errors, Ctrl+C, and secret redaction
 - the guard that keeps the tests away from the application database
 - search near-duplicate removal and `--min-score` validation
-- integration tests for versioning, rollback, concurrent and out-of-date runs for one document,
-  re-indexing rows from an older chunker, search, and that
-  no transaction stays open while embedding, using a separate `jeen_rag_test` database on the same
-  server
+- integration tests for simultaneous first connections, versioning, rollback, concurrent and
+  out-of-date indexing runs, re-indexing after chunker upgrades, and search, including a check
+  that no transaction stays open while embedding
 
-Gemini is never called from the tests. The integration tests skip automatically if PostgreSQL
-is not running. They empty their database before each test, so `TEST_POSTGRES_URL` can point them
-at another database, but the suite stops instead of running against the one `POSTGRES_URL` opens
-(compared by the database each connection really reaches, so `PGDATABASE` and other libpq defaults
-count).
+The suite uses a fake Gemini client. Database tests skip when PostgreSQL is unreachable.
+By default they use `jeen_rag_test` on the server in `POSTGRES_URL`. Set `TEST_POSTGRES_URL`
+to use another dedicated test database. Tests that need an empty index truncate its
+`document_chunks` table. When an application URL is configured, the guard refuses a test target
+with the same database name, including names supplied by `PGDATABASE` or the connection user.
+Tests that need a fresh database generate a unique name and drop the database they created.
+The test role needs permission to create databases on that server.
 
 ## Project structure
 

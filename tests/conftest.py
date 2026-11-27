@@ -13,10 +13,12 @@ import hashlib
 import os
 import random
 from pathlib import Path
+from uuid import uuid4
 
 import psycopg
 import pytest
 from dotenv import dotenv_values
+from psycopg import sql
 from psycopg.conninfo import conninfo_to_dict, make_conninfo
 
 import index_documents
@@ -179,8 +181,8 @@ def is_app_database(test_url: str, app_url: str | None) -> bool:
     return test_db == app_db
 
 
-def create_test_database(url: str, app_url: str | None) -> None:
-    """Create the test database if it does not exist yet.
+def create_test_database(url: str, app_url: str | None) -> bool:
+    """Return True only if this call created the database.
 
     It is not created when it would be the application's database (an app URL
     is configured and names it); the guard in ``test_db_url`` then stops the
@@ -191,7 +193,9 @@ def create_test_database(url: str, app_url: str | None) -> None:
     with psycopg.connect(admin, autocommit=True, connect_timeout=3) as conn:
         exists = conn.execute("SELECT 1 FROM pg_database WHERE datname = %s", (name,)).fetchone()
         if not exists and (not app_url or name != resolved_dbname(app_url)):
-            conn.execute(f'CREATE DATABASE "{name}"')
+            conn.execute(sql.SQL("CREATE DATABASE {}").format(sql.Identifier(name)))
+            return True
+    return False
 
 
 @pytest.fixture(scope="session")
@@ -207,6 +211,24 @@ def test_db_url() -> str:
         pytest.exit("The test database is the application database from POSTGRES_URL; the tests "
                     "empty their database, so point TEST_POSTGRES_URL at a separate one.", returncode=4)
     return url
+
+
+@pytest.fixture
+def unused_db_url(test_db_url):
+    return make_conninfo(test_db_url, dbname=f"jeen_test_{uuid4().hex}")
+
+
+@pytest.fixture
+def fresh_test_db(unused_db_url):
+    """Create a database with only a test URL and clean up only if we created it."""
+    if not create_test_database(unused_db_url, None):
+        pytest.fail("Expected a fresh database name")
+    try:
+        yield unused_db_url
+    finally:
+        name = resolved_dbname(unused_db_url)
+        with psycopg.connect(make_conninfo(unused_db_url, dbname="postgres"), autocommit=True) as conn:
+            conn.execute(sql.SQL("DROP DATABASE {}").format(sql.Identifier(name)))
 
 
 @pytest.fixture
